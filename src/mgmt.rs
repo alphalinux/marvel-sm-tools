@@ -278,6 +278,16 @@ pub fn set_knob_payload(name: &str, value: &str) -> R<Vec<u8>> {
     Ok(p)
 }
 
+/// GET KNOB reply, as seen live once the MBM table row exists (patch 0007 in
+/// mbm-decompiler): a little-endian u16 length including the NUL, then the
+/// value text (`05 00 45 53 34 37 00` is "ES47").
+pub fn knob_value(payload: &[u8]) -> Option<String> {
+    let n = u16::from_le_bytes([*payload.first()?, *payload.get(1)?]) as usize;
+    let body = payload.get(2..2 + n)?;
+    let end = body.iter().position(|&b| b == 0).unwrap_or(body.len());
+    Some(String::from_utf8_lossy(&body[..end]).into_owned())
+}
+
 /// NUL-terminated strings found in a response, in order. The doc says the GET
 /// KNOB reply "contains" the value without giving an offset (the name may be
 /// echoed first), so show every string and let the reader pick.
@@ -417,6 +427,13 @@ mod tests {
         assert_eq!(&p[32..38], b"value\0");
         assert!(get_knob_payload(&"x".repeat(32)).is_err());
         assert!(set_knob_payload("n", &"v".repeat(128)).is_err());
+    }
+
+    #[test]
+    fn knob_value_decodes_the_live_reply() {
+        assert_eq!(knob_value(&[5, 0, 0x45, 0x53, 0x34, 0x37, 0, 0, 0]).as_deref(), Some("ES47"));
+        assert_eq!(knob_value(&[9, 0, 1]), None);
+        assert_eq!(knob_value(&[]), None);
     }
 
     #[test]

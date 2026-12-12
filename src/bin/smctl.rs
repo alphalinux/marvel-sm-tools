@@ -13,7 +13,7 @@
 //                                      0x0310/0311/050B/0321/0322/0323, response dumped raw
 //   fru <device> [offset] [len]        0x0A01 FRU/EEROM read from the CMM (len < 0x200)
 //   echo [len]                         0x0E07 liveness check; the CMM (--to 10.0.1.0) answers
-//   knob get <name>                    0x0E01 read a server management variable
+//   knob get <name>                    0x0E01 read an SMV (needs MBM patch 0007)
 //   knob set <name> <value>            0x0E02 write one (changes state)
 //   ev7 reset <cpu> on|off             0x0501 (changes state)
 //   ev7 pulse <cpu>                    0x0502 (changes state)
@@ -360,10 +360,15 @@ fn main() -> R<()> {
             Some("get") => {
                 let name = args.get(1).ok_or("knob get <name>")?;
                 let r = c.call(OPCODE_GET_KNOB, None, &get_knob_payload(name)?)?;
-                for s in c_strings(&r.payload) {
-                    println!("string: {s}");
+                match knob_value(&r.payload) {
+                    Some(v) => println!("{name} = {v}"),
+                    None => {
+                        for s in c_strings(&r.payload) {
+                            println!("string: {s}");
+                        }
+                    }
                 }
-                c.show(&r);
+                fail_on(&r);
             }
             Some("set") => {
                 c.gate("knob set");
