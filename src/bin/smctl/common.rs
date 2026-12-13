@@ -42,13 +42,14 @@ impl Global {
     }
 }
 
-/// Parse a decimal or 0x-prefixed hex number.
-pub fn num(s: &str) -> R<u64> {
+/// Parse a decimal or 0x-prefixed hex number, rejecting one too big for `T`.
+pub fn num<T: TryFrom<u64>>(s: &str) -> R<T> {
     let s = s.trim();
-    match s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
-        Some(h) => Ok(u64::from_str_radix(h, 16)?),
-        None => Ok(s.parse()?),
-    }
+    let v = match s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+        Some(h) => u64::from_str_radix(h, 16)?,
+        None => s.parse()?,
+    };
+    T::try_from(v).map_err(|_| format!("{s} does not fit in {}", std::any::type_name::<T>()).into())
 }
 
 pub fn hex(b: &[u8]) -> String {

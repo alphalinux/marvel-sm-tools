@@ -19,7 +19,7 @@
 //
 // Numeric args accept decimal or 0x-hex.
 
-use crate::common::{num as parse_num, Global, R};
+use crate::common::{num, Global, R};
 use marvel_sm::{fmt_ip, inject_sysevent, SysEvent};
 
 pub fn run(g: &Global, args: &[String]) -> R<()> {
@@ -31,12 +31,12 @@ pub fn run(g: &Global, args: &[String]) -> R<()> {
     while let Some(a) = args.next() {
         let mut next = || args.next().ok_or_else(|| format!("{a} needs a value"));
         match a.as_str() {
-            "--module-type" => ev.module_type = parse_num(&next()?)? as u8,
-            "--unit-id" => ev.unit_id = parse_num(&next()?)? as u8,
-            "--condition" => ev.condition = parse_num(&next()?)? as u8,
-            "--cabinet" => ev.cabinet = parse_num(&next()?)? as u16,
-            "--drawer" => ev.drawer = parse_num(&next()?)? as u16,
-            "--count" => count = parse_num(&next()?)?,
+            "--module-type" => ev.module_type = num(&next()?)?,
+            "--unit-id" => ev.unit_id = num(&next()?)?,
+            "--condition" => ev.condition = num(&next()?)?,
+            "--cabinet" => ev.cabinet = num(&next()?)?,
+            "--drawer" => ev.drawer = num(&next()?)?,
+            "--count" => count = num(&next()?)?,
             "-h" | "--help" => {
                 eprintln!("usage: smctl sysevent --to IP [--module-type N] \
                            [--unit-id N] [--condition N] [--cabinet N] [--drawer N] [--count N]");

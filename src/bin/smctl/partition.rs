@@ -46,7 +46,7 @@ pub fn run(g: &Global, args: &[String]) -> R<()> {
     while let Some(a) = args.next() {
         let mut next = || args.next().ok_or_else(|| format!("{a} needs a value"));
         match a.as_str() {
-            "--hp" => hp = num(&next()?)? as u8,
+            "--hp" => hp = num(&next()?)?,
             "--skip-diag" => skip_diag = true,
             s => return Err(format!("unknown argument {s}").into()),
         }

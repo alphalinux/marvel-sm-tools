@@ -28,7 +28,7 @@ use marvel_sm::*;
 
 fn pair(s: &str) -> R<(u8, u8)> {
     let (a, b) = s.split_once(':').ok_or_else(|| format!("expected <cab>:<drw>, got {s:?}"))?;
-    Ok((num(a)? as u8, num(b)? as u8))
+    Ok((num(a)?, num(b)?))
 }
 
 pub fn run(g: &Global, rest: &[String]) -> R<()> {
@@ -36,7 +36,7 @@ pub fn run(g: &Global, rest: &[String]) -> R<()> {
     let arg = |i: usize| -> R<&str> {
         rest.get(i).map(String::as_str).ok_or_else(|| format!("{cmd}: missing argument {i}").into())
     };
-    let n = |i: usize| -> R<u8> { Ok(num(arg(i)?)? as u8) };
+    let n = |i: usize| num(arg(i)?);
 
     // (opcode, payload, changes state?)
     let (opcode, payload, mutating): (u16, Vec<u8>, bool) = match cmd {
@@ -44,10 +44,10 @@ pub fn run(g: &Global, rest: &[String]) -> R<()> {
         "partnum" => (OPCODE_GET_PART_NUM, get_part_num_payload(arg(1)?, arg(2)?)?, false),
         "create" => (
             OPCODE_PART_CREATE,
-            create_partition_payload(n(1)?, n(2)?, arg(3)?, n(4)?, num(arg(5)?)? as u16)?,
+            create_partition_payload(n(1)?, n(2)?, arg(3)?, n(4)?, num(arg(5)?)?)?,
             true,
         ),
-        "setattr" => (OPCODE_PART_SET_ATTRS, set_partition_attrs_payload(n(1)?, n(2)?, num(arg(3)?)? as u16), true),
+        "setattr" => (OPCODE_PART_SET_ATTRS, set_partition_attrs_payload(n(1)?, n(2)?, num(arg(3)?)?), true),
         "move" | "remove" => {
             let pairs = rest[3.min(rest.len())..].iter().map(|s| pair(s)).collect::<R<Vec<_>>>()?;
             let op = if cmd == "move" { OPCODE_PART_MOVE_EV7S } else { OPCODE_PART_REMOVE_EV7S };
@@ -66,12 +66,12 @@ pub fn run(g: &Global, rest: &[String]) -> R<()> {
         }
         "assignmem" => (
             OPCODE_ASSIGN_MEM,
-            assign_mem_payload(n(1)?, n(2)?, n(3)?, num(arg(4)?)? as u32, num(arg(5)?)? as u32),
+            assign_mem_payload(n(1)?, n(2)?, n(3)?, num(arg(4)?)?, num(arg(5)?)?),
             true,
         ),
         "assignio7" => (OPCODE_ASSIGN_IO7, assign_io7_payload(n(1)?, n(2)?, n(3)?, n(4)?, n(5)?), true),
         "raw" => {
-            let op = num(arg(1)?)? as u16;
+            let op: u16 = num(arg(1)?)?;
             (op, hex_bytes(&rest[2..])?, true)
         }
         other => return Err(format!("unknown part command {other:?}").into()),

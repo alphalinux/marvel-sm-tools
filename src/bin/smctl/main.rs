@@ -171,7 +171,7 @@ fn errlog(c: &Ctx, a: &[String]) -> R<()> {
             c.show(&r);
         }
         Some("entry") => {
-            let idx = num(a.get(1).ok_or("errlog entry <n>")?)? as u16;
+            let idx: u16 = num(a.get(1).ok_or("errlog entry <n>")?)?;
             let r = c.call(OPCODE_ERR_LOG_ENTRY, None, &err_log_entry_payload(idx))?;
             match ErrLogEntry::parse(&r.payload) {
                 Some(e) => println!("#{} {} kind={} {}", e.index, fmt_log_timestamp(&e.timestamp), e.kind, e.text),
@@ -259,8 +259,8 @@ fn vcons(c: &Ctx, a: &[String]) -> R<()> {
     };
     let hp_sp = |a: &[String]| -> R<(u8, u8)> {
         Ok((
-            a.get(1).map(|s| num(s)).transpose()?.unwrap_or(0) as u8,
-            a.get(2).map(|s| num(s)).transpose()?.unwrap_or(0) as u8,
+            a.get(1).map(|s| num(s)).transpose()?.unwrap_or(0),
+            a.get(2).map(|s| num(s)).transpose()?.unwrap_or(0),
         ))
     };
     match a.first().map(String::as_str) {
@@ -280,7 +280,7 @@ fn vcons(c: &Ctx, a: &[String]) -> R<()> {
         }
         Some("disconnect") => {
             c.g.gate("vcons disconnect");
-            let port = num(a.get(1).ok_or("vcons disconnect <port>")?)? as u16;
+            let port: u16 = num(a.get(1).ok_or("vcons disconnect <port>")?)?;
             c.show(&c.call(OPCODE_DISCONNECT_PORT, None, &disconnect_port_payload(port))?);
         }
         _ => return Err("vcons port|create|attach [hp sp] | disconnect <port>".into()),
@@ -379,8 +379,8 @@ fn main() -> R<()> {
         "pmu" => pmu(&c, args)?,
         "vcons" => vcons(&c, args)?,
         "fwver" => {
-            let cab = args.first().map(|s| num(s)).transpose()?.unwrap_or(0) as u8;
-            let drw = args.get(1).map(|s| num(s)).transpose()?.unwrap_or(0) as u8;
+            let cab: u8 = args.first().map(|s| num(s)).transpose()?.unwrap_or(0);
+            let drw: u8 = args.get(1).map(|s| num(s)).transpose()?.unwrap_or(0);
             let r = c.call(OPCODE_GET_FW_VERSION, None, &fw_version_payload(cab, drw))?;
             if let Some(v) = longest_ascii_run(&r.payload) {
                 println!("version: {v}");
@@ -402,9 +402,9 @@ fn main() -> R<()> {
         }
         "fru" => {
             // fru <device> [offset] [len]; the CMM answers (--to overrides).
-            let dev = num(args.first().ok_or("fru <device> [offset] [len]")?)? as u16;
-            let off = args.get(1).map(|s| num(s)).transpose()?.unwrap_or(0) as u16;
-            let len = args.get(2).map(|s| num(s)).transpose()?.unwrap_or(64) as u16;
+            let dev: u16 = num(args.first().ok_or("fru <device> [offset] [len]")?)?;
+            let off: u16 = args.get(1).map(|s| num(s)).transpose()?.unwrap_or(0);
+            let len: u16 = args.get(2).map(|s| num(s)).transpose()?.unwrap_or(64);
             let r = c.call(OPCODE_GET_EEROM, Some(CMM_NODE_IP), &fru_read_payload(dev, off, len)?)?;
             match fru_read_reply(&r.payload) {
                 Some(data) => {
@@ -416,7 +416,7 @@ fn main() -> R<()> {
             fail_on(&r);
         }
         "echo" => {
-            let len = args.first().map(|s| num(s)).transpose()?.unwrap_or(32) as usize;
+            let len: usize = args.first().map(|s| num(s)).transpose()?.unwrap_or(32);
             let want = echo_payload(len);
             let r = c.call(OPCODE_ECHO, None, &want)?;
             // The CMM sends the same length and bytes back.
@@ -451,7 +451,7 @@ fn main() -> R<()> {
         },
         "ev7" => {
             let sub = args.first().map(String::as_str).ok_or("ev7 reset|pulse|halt <cpu> ...")?;
-            let cpu = num(args.get(1).ok_or("ev7: missing <cpu>")?)? as u8;
+            let cpu: u8 = num(args.get(1).ok_or("ev7: missing <cpu>")?)?;
             let onoff = |i: usize| -> R<bool> {
                 match args.get(i).map(String::as_str) {
                     Some("on") => Ok(true),
@@ -499,7 +499,7 @@ fn main() -> R<()> {
         }
         "raw" => {
             c.g.gate("raw");
-            let op = num(args.first().ok_or("raw <opcode> [bytes]")?)? as u16;
+            let op: u16 = num(args.first().ok_or("raw <opcode> [bytes]")?)?;
             c.show(&c.call(op, None, &hex_bytes(&args[1..])?)?);
         }
         other => return Err(format!("unknown command {other:?}; see smctl help").into()),

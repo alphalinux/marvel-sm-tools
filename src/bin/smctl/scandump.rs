@@ -43,7 +43,7 @@
 // logout halt_code 0x1000 vs 0x1001). The file may hold several CPUs back to
 // back (stride CNS_SIZE); --cpu N selects which slot.
 
-use crate::common::{num as parse_num, Global, R};
+use crate::common::{num, Global, R};
 use marvel_sm::{
     ev7_ip, ev7_scan_mode_payload, fmt_ip, is_timeout, CnsArea, ScanDump, ScanRingMap,
     OPCODE_EV7_SCAN_MODE, OPCODE_SCAN_DUMP,
@@ -67,8 +67,8 @@ pub fn run(g: &Global, args: &[String]) -> R<()> {
     while let Some(a) = args.next() {
         let mut next = || args.next().ok_or_else(|| format!("{a} needs a value"));
         match a.as_str() {
-            "--cpu" => cpu = parse_num(&next()?)? as u8,
-            "--count" => count = parse_num(&next()?)? as u16,
+            "--cpu" => cpu = num(&next()?)?,
+            "--count" => count = num(&next()?)?,
             "--tftp" => tftp = next()?,
             "--name" => name = next()?,
             "--decode" => decode = Some(next()?),
@@ -76,8 +76,8 @@ pub fn run(g: &Global, args: &[String]) -> R<()> {
             "--sd-diff" => sd_diff = Some((next()?, next()?)),
             "--sd-decode" => sd_decode = Some(next()?),
             "--map" => map = Some(next()?),
-            "--scan-on" => scan_on = Some(parse_num(&next()?)? as u8),
-            "--scan-off" => scan_off = Some(parse_num(&next()?)? as u8),
+            "--scan-on" => scan_on = Some(num(&next()?)?),
+            "--scan-off" => scan_off = Some(num(&next()?)?),
             s => return Err(format!("unknown argument {s}").into()),
         }
     }

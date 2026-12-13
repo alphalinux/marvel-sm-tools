@@ -37,7 +37,7 @@ pub fn run(g: &Global, args: &[String]) -> R<()> {
                     other => return Err(format!("bad --space {other}").into()),
                 }
             }
-            "--elem" => elem = num(&next()?)? as u8,
+            "--elem" => elem = num(&next()?)?,
             "--addr" => addr = num(&next()?)?,
             "--len" => len = num(&next()?)?,
             "--raw" => raw = true,
