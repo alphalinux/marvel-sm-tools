@@ -1,4 +1,4 @@
-// crashdump: drain stored EV7 machine-check logout frames from an MBM over the
+// smctl crashdump: drain stored EV7 machine-check logout frames from an MBM over the
 // SM protocol (UDP:711, opcode 0xB05) and write a raw + decoded archive.
 //
 // On-demand, single-shot: connect -> enumerate every stored frame -> for each,
@@ -6,31 +6,30 @@
 // drain the MBM log (0xB06) afterwards.
 //
 // Usage:
-//   crashdump [mbm_ip] [--out DIR] [--raw-only] [--clear]
+//   crashdump [--out DIR] [--raw-only] [--clear]
 //   crashdump --replay FILE [--out DIR] [--raw-only]   (offline, no network)
 //
 // --replay decodes a captured 0xB05 response payload from FILE without touching
 // the network. FILE may be raw bytes (e.g. a frame_NNN.bin) or a hexdump (with
 // or without "offset:" prefixes); the parser keeps only hex digit pairs.
 //
-// Defaults: mbm_ip=10.253.0.1, out=./crashdump, decode on.
+// Defaults: out=./crashdump, decode on. The MBM is the one --mbm names.
 
+use crate::common::{Global, R};
 use marvel_sm::{
-    clear_cdl, fmt_ip, get_next_logout, LogoutCursor, LogoutFrame, LogoutResult, SmSocket,
+    clear_cdl, fmt_ip, get_next_logout, LogoutCursor, LogoutFrame, LogoutResult,
 };
 use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
-use std::time::Duration;
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut mbm_ip = "10.253.0.1".to_string();
+pub fn run(g: &Global, args: &[String]) -> R<()> {
     let mut out_dir = PathBuf::from("crashdump");
     let mut raw_only = false;
     let mut do_clear = false;
     let mut replay: Option<PathBuf> = None;
 
-    let mut args = std::env::args().skip(1);
+    let mut args = args.iter().cloned();
     while let Some(a) = args.next() {
         match a.as_str() {
             "--out" => {
@@ -46,11 +45,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--raw-only" => raw_only = true,
             "--clear" => do_clear = true,
             "-h" | "--help" => {
-                eprintln!("usage: crashdump [mbm_ip] [--out DIR] [--raw-only] [--clear]");
-                eprintln!("       crashdump --replay FILE [--out DIR] [--raw-only]");
+                eprintln!("usage: smctl crashdump [--out DIR] [--raw-only] [--clear]");
+                eprintln!("       smctl crashdump --replay FILE [--out DIR] [--raw-only]");
                 return Ok(());
             }
-            other if !other.starts_with('-') => mbm_ip = other.to_string(),
             other => return Err(format!("unknown argument: {other}").into()),
         }
     }
@@ -59,7 +57,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return run_replay(&path, &out_dir, raw_only);
     }
 
-    let sm = SmSocket::connect(&mbm_ip, Duration::from_secs(5))?;
+    let sm = g.connect(5)?;
     eprintln!("src: {}  mbm: {}", fmt_ip(sm.src_ip), fmt_ip(sm.dst_ip));
 
     fs::create_dir_all(&out_dir)?;

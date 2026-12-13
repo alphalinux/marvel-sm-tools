@@ -1,18 +1,21 @@
+// smctl topo: GET SYSTEM TOPOLOGY (0x0330). The PMUS answers it itself
+// (pmus_gettopology), one reply per node, then END OF LIST.
+
+use crate::common::{Global, R};
 use marvel_sm::{
-    fmt_ip, SmSocket, OPCODE_DISCOVERY_CHANGE, OPCODE_END_OF_LIST,
+    choose_dst, fmt_ip, OPCODE_DISCOVERY_CHANGE, OPCODE_END_OF_LIST,
     OPCODE_GET_SYSTEM_TOPOLOGY,
 };
-use std::time::Duration;
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let target_ip = std::env::args()
-        .nth(1)
-        .unwrap_or_else(|| "10.0.0.1".to_string());
+pub fn run(g: &Global, args: &[String]) -> R<()> {
+    if let Some(a) = args.first() {
+        return Err(format!("topo takes no arguments, got {a:?}").into());
+    }
+    let sm = g.connect(5)?;
+    let dst = choose_dst(OPCODE_GET_SYSTEM_TOPOLOGY, g.to, None, sm.dst_ip)?;
+    eprintln!("src: {}  udp_dst: {}  pkt_dst: {}", fmt_ip(sm.src_ip), fmt_ip(sm.dst_ip), fmt_ip(dst));
 
-    let sm = SmSocket::connect(&target_ip, Duration::from_secs(5))?;
-    eprintln!("src: {}  dst: {}", fmt_ip(sm.src_ip), fmt_ip(sm.dst_ip));
-
-    sm.send_request(OPCODE_GET_SYSTEM_TOPOLOGY, &[])?;
+    sm.send_request_to(OPCODE_GET_SYSTEM_TOPOLOGY, dst, &[])?;
 
     let mut n = 0usize;
     println!("{:<5} {:>8}  {:>4}  {:<6}  raw bytes", "entry", "ip", "type", "result");
@@ -34,7 +37,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             OPCODE_DISCOVERY_CHANGE => {
                 eprintln!("discovery change, restarting");
-                sm.send_request(OPCODE_GET_SYSTEM_TOPOLOGY, &[])?;
+                sm.send_request_to(OPCODE_GET_SYSTEM_TOPOLOGY, dst, &[])?;
                 n = 0;
                 continue;
             }

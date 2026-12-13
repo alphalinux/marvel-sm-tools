@@ -1,35 +1,22 @@
+// smctl env: environmental sensors and controls on the MBM and CMM
+// (0x0901-0x090E). `--to` picks the micro that answers voltages and temps.
+
+use crate::common::{Global, R};
 use marvel_sm::{
-    rd_i16, rd_u16, rd_u32, SmSocket,
+    fmt_ip, rd_i16, rd_u16, rd_u32, SmSocket,
     OPCODE_GET_VOLTAGE, OPCODE_GET_TEMPERATURE, OPCODE_GET_FAN_RPM,
     OPCODE_SET_FAN_SPEED, OPCODE_SET_OCP_DISPLAY, OPCODE_SET_ATTENTION,
     OPCODE_GET_SWITCH_STATE, OPCODE_GET_PS_STATE, OPCODE_GET_ATTENTION,
     OPCODE_GET_INTRUSION, OPCODE_GET_PS_TRAY,
 };
-use std::time::Duration;
 
 const FAN_NAMES: &[&str] = &[
     "Back Fan 0", "Back Fan 1", "Front Fan 2", "Front Fan 3",
     "PCI Fan", "PS0 Fan", "PS1 Fan",
 ];
 
-fn usage() -> ! {
-    eprintln!("usage: envmon [PMUS_IP] <COMMAND> [ARGS...]");
-    eprintln!();
-    eprintln!("  voltages [DST_IP]                list voltage sensors");
-    eprintln!("  temps [DST_IP]                   list temperature sensors");
-    eprintln!("  fans                             list fan RPMs and speeds");
-    eprintln!("  fans set <idx> <speed>           set fan speed (0=slow, N=fast)");
-    eprintln!("  switch                           chassis intrusion switch state");
-    eprintln!("  psstate                          power supply state");
-    eprintln!("  attn <type> <idx>                get attention LED state");
-    eprintln!("  attn set <type> <idx> <mask> <s> set attention LEDs");
-    eprintln!("  ocp <text>                       set OCP display text");
-    eprintln!("  intrusion                        intrusion sensors");
-    eprintln!("  pstray                           PS tray info");
-    eprintln!();
-    eprintln!("PMUS_IP defaults to 10.253.0.1");
-    std::process::exit(1);
-}
+const USAGE: &str = "env voltages|temps|fans [set <idx> <speed>]|switch|psstate|\
+attn [set] <type> <idx> ...|ocp <text>|intrusion|pstray; see smctl help";
 
 fn die_on_error(resp_result: u16) {
     if resp_result != 0 {
@@ -109,12 +96,8 @@ fn env_status(status: i16) -> &'static str {
 /// can be addressed once `pmuscmdtbl` routes these opcodes with `pmus_forward`
 /// again (patch 0003 in mbm-decompiler). Until that is flashed the destination
 /// is ignored: `pmus_direct` overwrites it with the MBM's own address.
-fn send_recv_to(sm: &SmSocket, opcode: u16, dst: Option<&str>) -> Vec<u8> {
-    let Some(dst) = dst else { return send_recv(sm, opcode, &[]) };
-    let ip = marvel_sm::parse_ipv4(dst).unwrap_or_else(|e| {
-        eprintln!("bad destination {dst}: {e}");
-        std::process::exit(1);
-    });
+fn send_recv_to(sm: &SmSocket, opcode: u16, dst: Option<u32>) -> Vec<u8> {
+    let Some(ip) = dst else { return send_recv(sm, opcode, &[]) };
     sm.send_request_to(opcode, ip, &[]).unwrap_or_else(|e| {
         eprintln!("send failed: {e}");
         std::process::exit(1);
@@ -127,13 +110,13 @@ fn send_recv_to(sm: &SmSocket, opcode: u16, dst: Option<&str>) -> Vec<u8> {
     resp.payload
 }
 
-fn cmd_voltages(sm: &SmSocket, pmus_ip: &str, dst: Option<&str>) {
+fn cmd_voltages(sm: &SmSocket, dst: Option<u32>) {
     let p = send_recv_to(sm, OPCODE_GET_VOLTAGE, dst);
     if p.len() < 4 { eprintln!("short response"); std::process::exit(1); }
     // The rails answered depend on which micro actually replies: dst, if the
     // caller addressed one explicitly, else whichever micro the socket is
-    // connected to (pmus_ip).
-    let names = voltage_names(dst.unwrap_or(pmus_ip));
+    // connected to (--mbm).
+    let names = voltage_names(&fmt_ip(dst.unwrap_or(sm.dst_ip)));
     let count = (rd_u32(&p, 0) as usize).min(names.len());
     // Entry: [idx:u16 status:i16][value][nominal][warn_hi][warn_lo]
     //        [fail_hi][fail_lo], millivolts, signed. Written by
@@ -158,10 +141,10 @@ fn cmd_voltages(sm: &SmSocket, pmus_ip: &str, dst: Option<&str>) {
     }
 }
 
-fn cmd_temps(sm: &SmSocket, pmus_ip: &str, dst: Option<&str>) {
+fn cmd_temps(sm: &SmSocket, dst: Option<u32>) {
     let p = send_recv_to(sm, OPCODE_GET_TEMPERATURE, dst);
     if p.len() < 4 { eprintln!("short response"); std::process::exit(1); }
-    let target = dst.unwrap_or(pmus_ip);
+    let target = &fmt_ip(dst.unwrap_or(sm.dst_ip));
     let count = rd_u32(&p, 0) as usize;
     // entry: [idx:u16 status:i16][value:u32][f2:u32][f3:u32]
     println!("{:<4}  {:<6}  {:>6}  {:>6}  {:>10}  {:>10}",
@@ -279,59 +262,50 @@ fn cmd_pstray(sm: &SmSocket) {
     }
 }
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let args: Vec<String> = std::env::args().collect();
+pub fn run(g: &Global, args: &[String]) -> R<()> {
+    let arg = |i: usize| args.get(i).map(String::as_str);
+    let sub = arg(0).ok_or(USAGE)?;
+    // Check the arguments before touching the network.
+    match sub {
+        "voltages" | "temps" | "fans" | "switch" | "psstate" | "attn" | "ocp" | "intrusion" | "pstray" => {}
+        other => return Err(format!("unknown env command {other:?}; {USAGE}").into()),
+    }
 
-    // Optional PMUS_IP: if args[1] contains '.' treat as IP, else default
-    let (pmus_ip, cmd_idx) = match args.get(1) {
-        Some(s) if s.contains('.') => (s.as_str(), 2),
-        _ => ("10.253.0.1", 1),
-    };
+    let sm = g.connect(30)?;
 
-    let sm = SmSocket::connect(pmus_ip, Duration::from_secs(30))?;
-
-    match args.get(cmd_idx).map(|s| s.as_str()) {
-        Some("voltages") => cmd_voltages(&sm, pmus_ip, args.get(cmd_idx + 1).map(|s| s.as_str())),
-        Some("temps")    => cmd_temps(&sm, pmus_ip, args.get(cmd_idx + 1).map(|s| s.as_str())),
-        Some("fans") => {
-            match args.get(cmd_idx + 1).map(|s| s.as_str()) {
-                Some("set") => {
-                    let idx: u16 = args.get(cmd_idx + 2)
-                        .ok_or("usage: envmon fans set <idx> <speed>")?.parse()?;
-                    let speed: u16 = args.get(cmd_idx + 3)
-                        .ok_or("usage: envmon fans set <idx> <speed>")?.parse()?;
-                    cmd_set_fan(&sm, idx, speed);
-                }
-                None => cmd_fans(&sm),
-                _ => usage(),
+    match sub {
+        "voltages" => cmd_voltages(&sm, g.to),
+        "temps" => cmd_temps(&sm, g.to),
+        "fans" => match arg(1) {
+            Some("set") => {
+                let idx: u16 = arg(2).ok_or("env fans set <idx> <speed>")?.parse()?;
+                let speed: u16 = arg(3).ok_or("env fans set <idx> <speed>")?.parse()?;
+                cmd_set_fan(&sm, idx, speed);
             }
-        }
-        Some("switch")    => cmd_switch(&sm),
-        Some("psstate")   => cmd_psstate(&sm),
-        Some("attn") => {
-            match args.get(cmd_idx + 1).map(|s| s.as_str()) {
-                Some("set") => {
-                    let t: u8  = args.get(cmd_idx + 2).ok_or("missing type")?.parse()?;
-                    let i: u8  = args.get(cmd_idx + 3).ok_or("missing inst")?.parse()?;
-                    let m: u8  = args.get(cmd_idx + 4).ok_or("missing mask")?.parse()?;
-                    let s: u8  = args.get(cmd_idx + 5).ok_or("missing state")?.parse()?;
-                    cmd_set_attn(&sm, t, i, m, s);
-                }
-                Some(t_str) => {
-                    let t: u8 = t_str.parse()?;
-                    let i: u8 = args.get(cmd_idx + 2).ok_or("missing idx")?.parse()?;
-                    cmd_get_attn(&sm, t, i);
-                }
-                None => usage(),
+            None => cmd_fans(&sm),
+            Some(other) => return Err(format!("unknown env fans argument {other:?}").into()),
+        },
+        "switch" => cmd_switch(&sm),
+        "psstate" => cmd_psstate(&sm),
+        "attn" => match arg(1) {
+            Some("set") => {
+                let t: u8 = arg(2).ok_or("missing type")?.parse()?;
+                let i: u8 = arg(3).ok_or("missing inst")?.parse()?;
+                let m: u8 = arg(4).ok_or("missing mask")?.parse()?;
+                let s: u8 = arg(5).ok_or("missing state")?.parse()?;
+                cmd_set_attn(&sm, t, i, m, s);
             }
-        }
-        Some("ocp") => {
-            let text = args.get(cmd_idx + 1).ok_or("usage: envmon ocp <text>")?;
-            cmd_ocp(&sm, text);
-        }
-        Some("intrusion") => cmd_intrusion(&sm),
-        Some("pstray")    => cmd_pstray(&sm),
-        _ => usage(),
+            Some(t_str) => {
+                let t: u8 = t_str.parse()?;
+                let i: u8 = arg(2).ok_or("missing idx")?.parse()?;
+                cmd_get_attn(&sm, t, i);
+            }
+            None => return Err("env attn <type> <idx> | attn set <type> <idx> <mask> <state>".into()),
+        },
+        "ocp" => cmd_ocp(&sm, arg(1).ok_or("env ocp <text>")?),
+        "intrusion" => cmd_intrusion(&sm),
+        "pstray" => cmd_pstray(&sm),
+        _ => unreachable!(),
     }
 
     Ok(())

@@ -1,4 +1,4 @@
-// scandump: trigger an EV7 JTAG scan dump via the CMM (SM opcode 0x50a ->
+// smctl scandump: trigger an EV7 JTAG scan dump via the CMM (SM opcode 0x50a ->
 // smlan_ev7 -> ev7_scandump). The scan chain is port-driven (cpu_scan_dump_block),
 // independent of the EV7 executing, so it works on a HALTED/wedged CPU (gated
 // only on EV7 power). The CMM TFTPs the dump out as <name>NNN.sd (sprintf
@@ -11,12 +11,13 @@
 //   payload[12..]   base filename (nul-terminated) -> param_2
 //
 // Usage:
-//   scandump [--mbm IP] [--ev7-ip 10.0.1.1] [--cpu N] [--count N]
+//   scandump [--ev7-ip 10.0.1.1] [--cpu N] [--count N]
 //            [--tftp 10.253.0.254] [--name BASE]
 //   scandump --decode FILE [--cpu N]
 //   scandump --sd FILE
 //   scandump --sd-diff FILE_A FILE_B
 //   scandump --sd-decode FILE --map MAP.tsv
+//   scandump --scan-on CPU | --scan-off CPU   (0x0503, like ev7 halt)
 //
 // dst_ip = --ev7-ip routes the SM packet through PMUS to the CMM owning that
 // drawer; --cpu selects which EV7 in the dump call.
@@ -42,24 +43,14 @@
 // logout halt_code 0x1000 vs 0x1001). The file may hold several CPUs back to
 // back (stride CNS_SIZE); --cpu N selects which slot.
 
+use crate::common::{num as parse_num, Global, R};
 use marvel_sm::{
-    ev7_scan_mode_payload, fmt_ip, parse_ipv4, CnsArea, ScanDump, ScanRingMap, SmSocket,
+    ev7_scan_mode_payload, fmt_ip, is_timeout, parse_ipv4, CnsArea, ScanDump, ScanRingMap,
     OPCODE_EV7_SCAN_MODE, OPCODE_SCAN_DUMP,
 };
-use std::time::Duration;
 
-fn parse_num(s: &str) -> Result<u64, Box<dyn std::error::Error>> {
-    let s = s.trim();
-    if let Some(h) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
-        Ok(u64::from_str_radix(h, 16)?)
-    } else {
-        Ok(s.parse::<u64>()?)
-    }
-}
-
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut args = std::env::args().skip(1);
-    let mut mbm = "10.253.0.1".to_string();
+pub fn run(g: &Global, args: &[String]) -> R<()> {
+    let mut args = args.iter().cloned();
     let mut ev7_ip = "10.0.1.1".to_string();
     let mut cpu: u8 = 0;
     let mut count: u16 = 0;
@@ -76,7 +67,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     while let Some(a) = args.next() {
         let mut next = || args.next().ok_or_else(|| format!("{a} needs a value"));
         match a.as_str() {
-            "--mbm" => mbm = next()?,
             "--ev7-ip" => ev7_ip = next()?,
             "--cpu" => cpu = parse_num(&next()?)? as u8,
             "--count" => count = parse_num(&next()?)? as u16,
@@ -94,10 +84,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     if let Some(c) = scan_on {
-        return scan_mode(&mbm, &ev7_ip, c, true);
+        return scan_mode(g, &ev7_ip, c, true);
     }
     if let Some(c) = scan_off {
-        return scan_mode(&mbm, &ev7_ip, c, false);
+        return scan_mode(g, &ev7_ip, c, false);
     }
 
     if let Some(path) = decode {
@@ -126,7 +116,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     payload[8..12].copy_from_slice(&tftp_octets.octets());
     payload[12..12 + nb.len()].copy_from_slice(nb);
 
-    let sm = SmSocket::connect(&mbm, Duration::from_secs(10))?;
+    let sm = g.connect(10)?;
     eprintln!(
         "scandump: cpu={cpu} count={} (0=default 4) tftp={tftp} name={name} via MBM {} -> EV7 {}",
         count, fmt_ip(sm.dst_ip), fmt_ip(ev7),
@@ -140,23 +130,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "CMM replied opcode=0x{:04x} result=0x{:04x} (0=ok, 0xf=scan failed)",
             resp.opcode, resp.result,
         ),
-        Err(e) => {
-            if let Some(io) = e.downcast_ref::<std::io::Error>() {
-                if matches!(io.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) {
-                    println!("no CMM reply yet (scan+tftp can take a while; watch serial)");
-                    return Ok(());
-                }
-            }
-            return Err(e);
+        Err(e) if is_timeout(&*e) => {
+            println!("no CMM reply yet (scan+tftp can take a while; watch serial)");
         }
+        Err(e) => return Err(e),
     }
     Ok(())
 }
 
 /// Send SM opcode 0x0503 to scan-enable (halt-scan) or disable an EV7.
-fn scan_mode(mbm: &str, ev7_ip: &str, cpu: u8, enable: bool) -> Result<(), Box<dyn std::error::Error>> {
+fn scan_mode(g: &Global, ev7_ip: &str, cpu: u8, enable: bool) -> R<()> {
     let ev7 = parse_ipv4(ev7_ip)?;
-    let sm = SmSocket::connect(mbm, Duration::from_secs(10))?;
+    let sm = g.connect(10)?;
     let payload = ev7_scan_mode_payload(cpu, enable);
     eprintln!(
         "scan-mode: cpu={cpu} {} via MBM {} -> EV7 {}",
@@ -170,15 +155,8 @@ fn scan_mode(mbm: &str, ev7_ip: &str, cpu: u8, enable: bool) -> Result<(), Box<d
             "CMM replied opcode=0x{:04x} result=0x{:04x} (0=ok)",
             resp.opcode, resp.result
         ),
-        Err(e) => {
-            if let Some(io) = e.downcast_ref::<std::io::Error>() {
-                if matches!(io.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) {
-                    println!("no CMM reply yet (watch serial)");
-                    return Ok(());
-                }
-            }
-            return Err(e);
-        }
+        Err(e) if is_timeout(&*e) => println!("no CMM reply yet (watch serial)"),
+        Err(e) => return Err(e),
     }
     Ok(())
 }

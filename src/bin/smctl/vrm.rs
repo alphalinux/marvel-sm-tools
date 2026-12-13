@@ -1,7 +1,4 @@
-use marvel_sm::{fmt_ip, parse_ipv4, rd_u16, SmSocket, OPCODE_GET_VRM_STATUS};
-use std::time::Duration;
-
-// Get VRM Status (0x090F). The CMM implements it as
+// smctl vrm: Get VRM Status (0x090F). The CMM implements it as
 // smlan_handler_get_ev7_status; the MBM must have a PMUS table entry for
 // the opcode (patch 0006 in mbm-decompiler) or it answers status 0x0005.
 //
@@ -15,16 +12,19 @@ use std::time::Duration;
 //                     clear bit here means a fault was reported and 0x1fff
 //                     is the healthy value. Reads 0x1fff when powered off.
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let args: Vec<String> = std::env::args().collect();
-    // Usage: vrm [PMUS_IP] [DST_IP]
-    //   PMUS_IP  where the packet is sent (default 10.253.0.1)
-    //   DST_IP   SM destination, normally the CMM (default 10.0.1.0)
-    let pmus_ip = args.get(1).map(|s| s.as_str()).unwrap_or("10.253.0.1");
-    let dst = args.get(2).map(|s| s.as_str()).unwrap_or("10.0.1.0");
-    let dst_ip = parse_ipv4(dst)?;
+//
+// The SM destination is the CMM (10.0.1.0) unless --to names another.
 
-    let sm = SmSocket::connect(pmus_ip, Duration::from_secs(10))?;
+use crate::common::{Global, R};
+use marvel_sm::{fmt_ip, rd_u16, OPCODE_GET_VRM_STATUS, CMM_NODE_IP};
+
+pub fn run(g: &Global, args: &[String]) -> R<()> {
+    if let Some(a) = args.first() {
+        return Err(format!("vrm takes no arguments, got {a:?}; use --to for the destination").into());
+    }
+    let dst_ip = g.to.unwrap_or(CMM_NODE_IP);
+
+    let sm = g.connect(10)?;
     eprintln!("src: {}  udp_dst: {}  pkt_dst: {}  opcode: 0x{OPCODE_GET_VRM_STATUS:04x}",
         fmt_ip(sm.src_ip), fmt_ip(sm.dst_ip), fmt_ip(dst_ip));
 

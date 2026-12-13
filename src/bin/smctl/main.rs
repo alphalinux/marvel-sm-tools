@@ -1,94 +1,131 @@
-// smctl: management-plane commands for a single-partition box.
+// smctl: system management commands for a Marvel (EV7 AlphaServer) box, sent
+// over the SM protocol (UDP port 711) to the PMUS on the MBM.
 //
-//   smctl [--mbm IP] [--to IP] [--yes] <command> ...
-//
-//   errlog count                       0x0B02 index range and last timestamp
-//   errlog entry <n>                   0x0B04 one flash log entry
-//   errlog dump                        every entry from min to max
-//   errlog clear                       0x0B03 (changes state)
-//   pmu subscribe|renew|unsubscribe    0x0B07/08/09 alert subscription
-//   pmu watch                          subscribe, renew before the 300 s TTL, print pushes
-//   fwver [cab drw]                    0x0801 firmware version
-//   query cmmstate|cpuinfo|post|mbmcfg|pbmcfg|partdb [hex bytes...]
-//                                      0x0310/0311/050B/0321/0322/0323, response dumped raw
-//   fru <device> [offset] [len]        0x0A01 FRU/EEROM read from the CMM (len < 0x200)
-//   echo [len]                         0x0E07 liveness check; the CMM (--to 10.0.1.0) answers
-//   knob get <name>                    0x0E01 read an SMV (needs MBM patch 0007)
-//   knob set <name> <value>            0x0E02 write one (changes state)
-//   ev7 reset <cpu> on|off             0x0501 (changes state)
-//   ev7 pulse <cpu>                    0x0502 (changes state)
-//   ev7 halt <cpu> on|off              0x0503 scan-mode halt (changes state)
-//   vcons port|create [hp sp]          0x0701 look up the console address and port
-//                                      (create is an alias; 0x0703 has no handler)
-//   vcons attach [hp sp]               look up, then connect (line mode, EOF to leave)
-//   vcons disconnect <port>            0x0E0B (changes state)
-//   resetmicro cmm|mbm|all|<ip>        0x0E0A reset a micro (changes state)
-//   raw <opcode> [hex bytes...]        anything else (changes state)
-//
-// --mbm IP   PMUS to send through (default 10.253.0.1)
-// --to IP    SM header destination; PMUS forwards to it. Defaults: the CMM
-//            (10.0.1.0) for cmmstate/cpuinfo/post, the EV7 (10.0.1.<cpu+1>) for
-//            ev7 commands, the PMUS (10.253.0.1) for opcodes it services itself,
-//            otherwise the MBM node (10.0.0.1). A forwarded opcode aimed at the
-//            PMUS loops forever on the MBM, so smctl refuses that.
-// --timeout N  seconds to wait for a reply (default 15; the MBM is slow)
-// --yes      required for anything marked "changes state"
+// The command list is USAGE below; `smctl help` prints it. Each subcommand's
+// module header has the details.
 //
 // Layouts are from sm-protocol.md and the CMM firmware; replies whose layout
 // is not known are dumped raw.
 
+mod common;
+mod crashdump;
+mod env;
+mod memread;
+mod part;
+mod partition;
+mod rtc;
+mod scandump;
+mod sysevent;
+mod topo;
+mod vrm;
+
+use common::{dump, hex, hex_bytes, num, Global, R};
 use marvel_sm::*;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::time::{Duration, Instant};
 
-type R<T> = Result<T, Box<dyn std::error::Error>>;
+const USAGE: &str = "\
+usage: smctl [--mbm IP] [--to IP] [--timeout N] [--yes] <command> ...
 
-fn num(s: &str) -> R<u64> {
-    let s = s.trim();
-    match s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
-        Some(h) => Ok(u64::from_str_radix(h, 16)?),
-        None => Ok(s.parse()?),
-    }
-}
+Management:
+  errlog count                       0x0B02 index range and last timestamp
+  errlog entry <n>                   0x0B04 one flash log entry
+  errlog dump                        every entry from min to max
+  errlog clear                       0x0B03 (changes state)
+  pmu subscribe|renew|unsubscribe    0x0B07/08/09 alert subscription
+  pmu watch                          subscribe, renew before the 300 s TTL, print pushes
+  fwver [cab drw]                    0x0801 firmware version
+  query cmmstate|cpuinfo|post|mbmcfg|pbmcfg|partdb [hex bytes...]
+                                     0x0310/0311/050B/0321/0322/0323, response dumped raw
+  fru <device> [offset] [len]        0x0A01 FRU/EEROM read from the CMM (len < 0x200)
+  echo [len]                         0x0E07 liveness check; the CMM (--to 10.0.1.0) answers
+  knob get <name>                    0x0E01 read an SMV (needs MBM patch 0007)
+  knob set <name> <value>            0x0E02 write one (changes state)
+  vcons port|create [hp sp]          0x0701 look up the console address and port
+                                     (create is an alias; 0x0703 has no handler)
+  vcons attach [hp sp]               look up, then connect (line mode, EOF to leave)
+  vcons disconnect <port>            0x0E0B (changes state)
+  resetmicro cmm|mbm|all|<ip>        0x0E0A reset a micro (changes state)
+  topo                               0x0330 system topology
+  raw <opcode> [hex bytes...]        anything else (changes state)
 
-fn hex(b: &[u8]) -> String {
-    b.iter().map(|x| format!("{x:02x}")).collect::<Vec<_>>().join(" ")
-}
+Environment:
+  env voltages                       0x0901 voltage rails (--to 10.0.1.0 for the CMM's)
+  env temps                          0x0902 temperature sensors
+  env fans                           0x0903 fan RPMs
+  env fans set <idx> <speed>         0x0904 set a fan speed, 0=slow
+  env switch                         0x0907 switch state (off, on, secure)
+  env psstate                        0x0908 power supply state
+  env attn <type> <idx>              0x0909 attention LED state
+  env attn set <type> <idx> <mask> <state>  0x0906 set attention LEDs
+  env ocp <text>                     0x0905 set the OCP display text
+  env intrusion                      0x090D intrusion sensors
+  env pstray                         0x090E power supply tray info
+  vrm                                0x090F VRM status from the CMM (needs MBM patch 0006)
+  rtc                                0x0D01 base time
+  rtc set <sec> <min> <hour> <day> <month> <year>  0x0D02
+  rtc delta <hp> <sp>                0x0D05 partition delta time
+  rtc setdelta <hp> <sp> <days> <hh> <mm> <ss>     0x0D04
+  rtc distribute                     0x0D03 redistribute the base time
+  rtc uptime                         0x0D06 micro uptime
 
-fn dump(b: &[u8]) {
-    for (i, chunk) in b.chunks(16).enumerate() {
-        let text: String = chunk
-            .iter()
-            .map(|&c| if (0x20..0x7f).contains(&c) { c as char } else { '.' })
-            .collect();
-        println!("{:04x}  {:<47}  {}", i * 16, hex(chunk), text);
-    }
-}
+Partitions (all change state except hpmem and partnum):
+  part reset|poweron|poweroff|halt|test|abort [--hp N] [--skip-diag]
+                                     hard-partition hardware action
+  part hpmem <hp> <sp>               0x0418 memory assignments
+  part partnum <hp_name> <sp_name>   0x041D partition numbers by name
+  part create <hp> <sp> <name> <max_sps> <flags>   0x0401
+  part setattr <hp> <sp> <attrs>     0x0402
+  part move <hp> <sp> <cab>:<drw>... 0x0403
+  part remove <hp> <sp> <cab>:<drw>...             0x0404
+  part save <hp>                     0x0405
+  part start <hp> <sp>               0x0406
+  part destroy <hp> <sp>             0x040E
+  part power <component> on|off      0x0415
+  part assignmem <hp> <sp> <mem_sp> <addr0> <addr1>  0x0419
+  part assignio7 <hp> <sp> <slot> <cab> <drw>      0x041A
+  part raw <opcode> [hex bytes...]   any partition opcode
 
-fn hex_bytes(args: &[String]) -> R<Vec<u8>> {
-    args.iter()
-        .map(|h| u8::from_str_radix(h.trim_start_matches("0x"), 16).map_err(Into::into))
-        .collect()
-}
+EV7 and crash analysis:
+  ev7 reset <cpu> on|off             0x0501 (changes state)
+  ev7 pulse <cpu>                    0x0502 (changes state)
+  ev7 halt <cpu> on|off              0x0503 scan-mode halt (changes state)
+  crashdump [--out DIR] [--raw-only] [--clear]
+                                     0x0B05 drain stored logout frames; --clear
+                                     empties the log
+  crashdump --replay FILE [--out DIR] [--raw-only]  decode a capture offline
+  memread [--ev7-ip IP] [--space mem|csr|io|rambus] [--elem 1|2|4|8]
+          --addr ADDR --len LEN [--raw]            0x050E read EV7 memory or CSRs
+  scandump [--ev7-ip IP] [--cpu N] [--count N] [--tftp IP] [--name BASE]
+                                     0x050A JTAG scan dump, sent out over TFTP
+  scandump --decode FILE [--cpu N] | --sd FILE | --sd-diff A B
+         | --sd-decode FILE --map MAP.tsv          offline analysis
+  sysevent <ev7_ip> [--module-type N] [--unit-id N] [--condition N]
+           [--cabinet N] [--drawer N] [--count N]
+                                     0x0416 inject a 0x680 machine check
 
-struct Ctx {
+Options:
+  --mbm IP      PMUS to send through (default 10.253.0.1)
+  --to IP       SM header destination; PMUS forwards to it. Defaults: the CMM
+                (10.0.1.0) for cmmstate/cpuinfo/post/fru/vrm, the EV7
+                (10.0.1.<cpu+1>) for ev7 commands, the PMUS (10.253.0.1) for
+                opcodes it services itself, otherwise the MBM node (10.0.0.1).
+                A forwarded opcode aimed at the PMUS loops forever on the MBM,
+                so smctl refuses that.
+  --timeout N   seconds to wait for a reply (default depends on the command)
+  --yes         required for anything marked \"changes state\"
+";
+
+struct Ctx<'a> {
     sm: SmSocket,
-    to: Option<u32>,
-    yes: bool,
+    g: &'a Global,
 }
 
-impl Ctx {
-    fn gate(&self, what: &str) {
-        if !self.yes {
-            eprintln!("REFUSING: '{what}' changes state. Re-run with --yes to proceed.");
-            std::process::exit(2);
-        }
-    }
-
+impl Ctx<'_> {
     /// Send and print the status line. `default_to` applies when --to is absent.
     fn call(&self, opcode: u16, default_to: Option<u32>, payload: &[u8]) -> R<SmPacket> {
-        let dst = match choose_dst(opcode, self.to, default_to, self.sm.dst_ip) {
+        let dst = match choose_dst(opcode, self.g.to, default_to, self.sm.dst_ip) {
             Ok(d) => d,
             Err(e) => {
                 eprintln!("REFUSING: {e}");
@@ -159,7 +196,7 @@ fn errlog(c: &Ctx, a: &[String]) -> R<()> {
             }
         }
         Some("clear") => {
-            c.gate("errlog clear");
+            c.g.gate("errlog clear");
             let r = c.call(OPCODE_ERR_LOG_CLEAR, None, &[])?;
             c.show(&r);
         }
@@ -240,7 +277,7 @@ fn vcons(c: &Ctx, a: &[String]) -> R<()> {
             attach(&fmt_ip(ip), port)?;
         }
         Some("disconnect") => {
-            c.gate("vcons disconnect");
+            c.g.gate("vcons disconnect");
             let port = num(a.get(1).ok_or("vcons disconnect <port>")?)? as u16;
             c.show(&c.call(OPCODE_DISCONNECT_PORT, None, &disconnect_port_payload(port))?);
         }
@@ -282,25 +319,51 @@ fn attach(host: &str, port: u16) -> R<()> {
 }
 
 fn main() -> R<()> {
-    let mut mbm = "10.253.0.1".to_string();
-    let mut to: Option<u32> = None;
-    let mut yes = false;
-    let mut timeout = 15u64;
+    // The global options may appear anywhere on the line; everything else,
+    // including a subcommand's own flags, is passed through in order.
+    let mut g = Global { mbm: "10.253.0.1".to_string(), to: None, yes: false, timeout: None };
     let mut rest: Vec<String> = Vec::new();
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
         match a.as_str() {
-            "--mbm" => mbm = it.next().ok_or("--mbm needs a value")?,
-            "--to" => to = Some(parse_ipv4(&it.next().ok_or("--to needs a value")?)?),
-            "--yes" => yes = true,
-            "--timeout" => timeout = num(&it.next().ok_or("--timeout needs seconds")?)?,
+            "--mbm" => g.mbm = it.next().ok_or("--mbm needs a value")?,
+            "--to" => g.to = Some(parse_ipv4(&it.next().ok_or("--to needs a value")?)?),
+            "--yes" => g.yes = true,
+            "--timeout" => g.timeout = Some(num(&it.next().ok_or("--timeout needs seconds")?)?),
             _ => rest.push(a),
         }
     }
-    let cmd = rest.first().cloned().ok_or("missing command; see the header of smctl.rs")?;
+    let Some(cmd) = rest.first().cloned() else {
+        eprint!("{USAGE}");
+        std::process::exit(1);
+    };
     let args = &rest[1..];
-    let sm = SmSocket::connect(&mbm, Duration::from_secs(timeout))?;
-    let c = Ctx { sm, to, yes };
+
+    // These subcommands open their own socket, or none for the offline modes.
+    match cmd.as_str() {
+        "help" | "-h" | "--help" => {
+            print!("{USAGE}");
+            return Ok(());
+        }
+        "env" => return env::run(&g, args),
+        "vrm" => return vrm::run(&g, args),
+        "rtc" => return rtc::run(&g, args),
+        "topo" => return topo::run(&g, args),
+        "part" => {
+            return match args.first().map(String::as_str) {
+                Some(a) if partition::ACTIONS.contains(&a) => partition::run(&g, args),
+                _ => part::run(&g, args),
+            }
+        }
+        "crashdump" => return crashdump::run(&g, args),
+        "memread" => return memread::run(&g, args),
+        "scandump" => return scandump::run(&g, args),
+        "sysevent" => return sysevent::run(&g, args),
+        _ => {}
+    }
+
+    let sm = g.connect(15)?;
+    let c = Ctx { sm, g: &g };
 
     match cmd.as_str() {
         "errlog" => errlog(&c, args)?,
@@ -371,7 +434,7 @@ fn main() -> R<()> {
                 fail_on(&r);
             }
             Some("set") => {
-                c.gate("knob set");
+                c.g.gate("knob set");
                 let (name, val) = (args.get(1).ok_or("knob set <name> <value>")?, args.get(2).ok_or("knob set <name> <value>")?);
                 c.show(&c.call(OPCODE_SET_KNOB, None, &set_knob_payload(name, val)?)?);
             }
@@ -393,7 +456,7 @@ fn main() -> R<()> {
                 "halt" => (OPCODE_EV7_SCAN_MODE, ev7_scan_mode_payload(cpu, onoff(2)?)),
                 other => return Err(format!("unknown ev7 command {other:?}").into()),
             };
-            c.gate(&format!("ev7 {sub} {cpu}"));
+            c.g.gate(&format!("ev7 {sub} {cpu}"));
             c.show(&c.call(op, Some(ev7_ip(cpu)), &payload)?);
         }
         "resetmicro" => {
@@ -407,7 +470,7 @@ fn main() -> R<()> {
                 "all" => vec![CMM_NODE_IP, MBM_NODE_IP],
                 ip => vec![parse_ipv4(ip)?],
             };
-            c.gate(&format!("resetmicro {what}"));
+            c.g.gate(&format!("resetmicro {what}"));
             for (i, ip) in targets.iter().enumerate() {
                 if i > 0 {
                     std::thread::sleep(Duration::from_secs(2));
@@ -426,11 +489,11 @@ fn main() -> R<()> {
             }
         }
         "raw" => {
-            c.gate("raw");
+            c.g.gate("raw");
             let op = num(args.first().ok_or("raw <opcode> [bytes]")?)? as u16;
             c.show(&c.call(op, None, &hex_bytes(&args[1..])?)?);
         }
-        other => return Err(format!("unknown command {other:?}").into()),
+        other => return Err(format!("unknown command {other:?}; see smctl help").into()),
     }
     Ok(())
 }
