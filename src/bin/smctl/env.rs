@@ -18,26 +18,6 @@ const FAN_NAMES: &[&str] = &[
 const USAGE: &str = "env voltages|temps|fans [set <idx> <speed>]|switch|psstate|\
 attn [set] <type> <idx> ...|ocp <text>|intrusion|pstray; see smctl help";
 
-fn die_on_error(resp_result: u16) {
-    if resp_result != 0 {
-        eprintln!("error: result=0x{resp_result:04x}");
-        std::process::exit(1);
-    }
-}
-
-fn send_recv(sm: &SmSocket, opcode: u16, payload: &[u8]) -> Vec<u8> {
-    sm.send_request(opcode, payload).unwrap_or_else(|e| {
-        eprintln!("send failed: {e}");
-        std::process::exit(1);
-    });
-    let resp = sm.recv().unwrap_or_else(|e| {
-        eprintln!("recv failed: {e}");
-        std::process::exit(1);
-    });
-    die_on_error(resp.result);
-    resp.payload
-}
-
 /// Rails reported by the MBM (dst 10.0.0.1), in index order: board and
 /// backplane supplies. See mbm-environment.md.
 const MBM_VOLTAGE_NAMES: &[&str] = &[
@@ -92,27 +72,22 @@ fn env_status(status: i16) -> &'static str {
     }
 }
 
-/// Send with an explicit SM destination when one is given, so a single micro
-/// can be addressed once `pmuscmdtbl` routes these opcodes with `pmus_forward`
-/// again (patch 0003 in mbm-decompiler). Until that is flashed the destination
-/// is ignored: `pmus_direct` overwrites it with the MBM's own address.
-fn send_recv_to(sm: &SmSocket, opcode: u16, dst: Option<u32>) -> Vec<u8> {
-    let Some(ip) = dst else { return send_recv(sm, opcode, &[]) };
-    sm.send_request_to(opcode, ip, &[]).unwrap_or_else(|e| {
-        eprintln!("send failed: {e}");
-        std::process::exit(1);
-    });
-    let resp = sm.recv().unwrap_or_else(|e| {
-        eprintln!("recv failed: {e}");
-        std::process::exit(1);
-    });
-    die_on_error(resp.result);
-    resp.payload
+/// Send a request and return the reply payload; a nonzero result is an error.
+/// `dst` addresses a single micro once `pmuscmdtbl` routes these opcodes with
+/// `pmus_forward` again (patch 0003 in mbm-decompiler). Until that is flashed
+/// the destination is ignored: `pmus_direct` overwrites it with the MBM's own
+/// address.
+fn query(sm: &SmSocket, opcode: u16, dst: Option<u32>, payload: &[u8]) -> R<Vec<u8>> {
+    let resp = sm.request_to(opcode, dst.unwrap_or(sm.dst_ip), payload)?;
+    if resp.result != 0 {
+        return Err(format!("0x{opcode:04x} returned result=0x{:04x}", resp.result).into());
+    }
+    Ok(resp.payload)
 }
 
-fn cmd_voltages(sm: &SmSocket, dst: Option<u32>) {
-    let p = send_recv_to(sm, OPCODE_GET_VOLTAGE, dst);
-    if p.len() < 4 { eprintln!("short response"); std::process::exit(1); }
+fn cmd_voltages(sm: &SmSocket, dst: Option<u32>) -> R<()> {
+    let p = query(sm, OPCODE_GET_VOLTAGE, dst, &[])?;
+    if p.len() < 4 { return Err("short response".into()); }
     // The rails answered depend on which micro actually replies: dst, if the
     // caller addressed one explicitly, else whichever micro the socket is
     // connected to (--mbm).
@@ -139,11 +114,12 @@ fn cmd_voltages(sm: &SmSocket, dst: Option<u32>) {
             idx, name, env_status(status), value, nominal,
             warn_lo, warn_hi, fail_lo, fail_hi);
     }
+    Ok(())
 }
 
-fn cmd_temps(sm: &SmSocket, dst: Option<u32>) {
-    let p = send_recv_to(sm, OPCODE_GET_TEMPERATURE, dst);
-    if p.len() < 4 { eprintln!("short response"); std::process::exit(1); }
+fn cmd_temps(sm: &SmSocket, dst: Option<u32>) -> R<()> {
+    let p = query(sm, OPCODE_GET_TEMPERATURE, dst, &[])?;
+    if p.len() < 4 { return Err("short response".into()); }
     let target = &fmt_ip(dst.unwrap_or(sm.dst_ip));
     let count = rd_u32(&p, 0) as usize;
     // entry: [idx:u16 status:i16][value:u32][f2:u32][f3:u32]
@@ -160,11 +136,12 @@ fn cmd_temps(sm: &SmSocket, dst: Option<u32>) {
         println!("{:<4}  {:<6}  {:>6}  {:>6}  {:>10}  {:>10}",
             idx, name, status, w[1], w[2], w[3]);
     }
+    Ok(())
 }
 
-fn cmd_fans(sm: &SmSocket) {
-    let p = send_recv(sm, OPCODE_GET_FAN_RPM, &[]);
-    if p.len() < 4 { eprintln!("short response"); std::process::exit(1); }
+fn cmd_fans(sm: &SmSocket) -> R<()> {
+    let p = query(sm, OPCODE_GET_FAN_RPM, None, &[])?;
+    if p.len() < 4 { return Err("short response".into()); }
     let count = rd_u32(&p, 0) as usize;
     // entry: [idx][rpm][warn][fail]
     println!("{:<12}  {:>6}  {:>5}  {:>5}",
@@ -178,18 +155,20 @@ fn cmd_fans(sm: &SmSocket) {
         println!("{:<12}  {:>6}  {:>5}  {:>5}",
             name, w[1], w[2], w[3]);
     }
+    Ok(())
 }
 
-fn cmd_set_fan(sm: &SmSocket, fan_idx: u16, speed: u16) {
+fn cmd_set_fan(sm: &SmSocket, fan_idx: u16, speed: u16) -> R<()> {
     let mut payload = [0u8; 4];
     payload[0..2].copy_from_slice(&fan_idx.to_le_bytes());
     payload[2..4].copy_from_slice(&speed.to_le_bytes());
-    send_recv(sm, OPCODE_SET_FAN_SPEED, &payload);
+    query(sm, OPCODE_SET_FAN_SPEED, None, &payload)?;
     println!("ok");
+    Ok(())
 }
 
-fn cmd_switch(sm: &SmSocket) {
-    let p = send_recv(sm, OPCODE_GET_SWITCH_STATE, &[]);
+fn cmd_switch(sm: &SmSocket) -> R<()> {
+    let p = query(sm, OPCODE_GET_SWITCH_STATE, None, &[])?;
     let state = p.first().copied().unwrap_or(0xff);
     let label = match state {
         0 => "off",
@@ -198,11 +177,12 @@ fn cmd_switch(sm: &SmSocket) {
         _ => "unknown",
     };
     println!("{label} ({state})");
+    Ok(())
 }
 
-fn cmd_psstate(sm: &SmSocket) {
-    let p = send_recv(sm, OPCODE_GET_PS_STATE, &[]);
-    if p.len() < 4 { eprintln!("short response"); std::process::exit(1); }
+fn cmd_psstate(sm: &SmSocket) -> R<()> {
+    let p = query(sm, OPCODE_GET_PS_STATE, None, &[])?;
+    if p.len() < 4 { return Err("short response".into()); }
     let count = rd_u32(&p, 0) as usize;
     println!("{:<4}  {:>10}  {:>10}  {:>10}  {:>10}", "idx", "f0", "f1", "f2", "f3");
     println!("{}", "-".repeat(52));
@@ -212,31 +192,35 @@ fn cmd_psstate(sm: &SmSocket) {
         let w: [u32; 4] = std::array::from_fn(|j| rd_u32(&p, off + j * 4));
         println!("{:<4}  {:>10}  {:>10}  {:>10}  {:>10}", i, w[0], w[1], w[2], w[3]);
     }
+    Ok(())
 }
 
-fn cmd_get_attn(sm: &SmSocket, node_type: u8, node_idx: u8) {
+fn cmd_get_attn(sm: &SmSocket, node_type: u8, node_idx: u8) -> R<()> {
     let payload = [node_type, node_idx];
-    let p = send_recv(sm, OPCODE_GET_ATTENTION, &payload);
+    let p = query(sm, OPCODE_GET_ATTENTION, None, &payload)?;
     let state = p.first().copied().unwrap_or(0xff);
     println!("type={node_type} idx={node_idx} state=0x{state:02x}");
+    Ok(())
 }
 
-fn cmd_set_attn(sm: &SmSocket, node_type: u8, node_inst: u8, led_mask: u8, led_state: u8) {
+fn cmd_set_attn(sm: &SmSocket, node_type: u8, node_inst: u8, led_mask: u8, led_state: u8) -> R<()> {
     let payload = [node_type, node_inst, led_mask, led_state];
-    send_recv(sm, OPCODE_SET_ATTENTION, &payload);
+    query(sm, OPCODE_SET_ATTENTION, None, &payload)?;
     println!("ok");
+    Ok(())
 }
 
-fn cmd_ocp(sm: &SmSocket, text: &str) {
+fn cmd_ocp(sm: &SmSocket, text: &str) -> R<()> {
     let mut payload = text.as_bytes().to_vec();
     payload.push(0); // null-terminate
-    send_recv(sm, OPCODE_SET_OCP_DISPLAY, &payload);
+    query(sm, OPCODE_SET_OCP_DISPLAY, None, &payload)?;
     println!("ok");
+    Ok(())
 }
 
-fn cmd_intrusion(sm: &SmSocket) {
-    let p = send_recv(sm, OPCODE_GET_INTRUSION, &[]);
-    if p.len() < 4 { eprintln!("short response"); std::process::exit(1); }
+fn cmd_intrusion(sm: &SmSocket) -> R<()> {
+    let p = query(sm, OPCODE_GET_INTRUSION, None, &[])?;
+    if p.len() < 4 { return Err("short response".into()); }
     let count = rd_u32(&p, 0) as usize;
     println!("{:<4}  {:>10}", "idx", "state");
     println!("{}", "-".repeat(18));
@@ -246,11 +230,12 @@ fn cmd_intrusion(sm: &SmSocket) {
         let state = rd_u32(&p, off);
         println!("{:<4}  0x{state:08x}", i);
     }
+    Ok(())
 }
 
-fn cmd_pstray(sm: &SmSocket) {
-    let p = send_recv(sm, OPCODE_GET_PS_TRAY, &[]);
-    if p.len() < 4 { eprintln!("short response"); std::process::exit(1); }
+fn cmd_pstray(sm: &SmSocket) -> R<()> {
+    let p = query(sm, OPCODE_GET_PS_TRAY, None, &[])?;
+    if p.len() < 4 { return Err("short response".into()); }
     let count = rd_u32(&p, 0) as usize;
     println!("{:<4}  {:>10}  {:>10}  {:>10}", "idx", "f0", "f1", "f2");
     println!("{}", "-".repeat(40));
@@ -260,6 +245,7 @@ fn cmd_pstray(sm: &SmSocket) {
         let w: [u32; 3] = std::array::from_fn(|j| rd_u32(&p, off + j * 4));
         println!("{:<4}  {:>10}  {:>10}  {:>10}", i, w[0], w[1], w[2]);
     }
+    Ok(())
 }
 
 pub fn run(g: &Global, args: &[String]) -> R<()> {
@@ -278,7 +264,6 @@ pub fn run(g: &Global, args: &[String]) -> R<()> {
     }
 
     let sm = g.connect(30)?;
-
     match sub {
         "voltages" => cmd_voltages(&sm, g.to),
         "temps" => cmd_temps(&sm, g.to),
@@ -286,10 +271,10 @@ pub fn run(g: &Global, args: &[String]) -> R<()> {
             Some("set") => {
                 let idx: u16 = arg(2).ok_or("env fans set <idx> <speed>")?.parse()?;
                 let speed: u16 = arg(3).ok_or("env fans set <idx> <speed>")?.parse()?;
-                cmd_set_fan(&sm, idx, speed);
+                cmd_set_fan(&sm, idx, speed)
             }
             None => cmd_fans(&sm),
-            Some(other) => return Err(format!("unknown env fans argument {other:?}").into()),
+            Some(other) => Err(format!("unknown env fans argument {other:?}").into()),
         },
         "switch" => cmd_switch(&sm),
         "psstate" => cmd_psstate(&sm),
@@ -299,20 +284,18 @@ pub fn run(g: &Global, args: &[String]) -> R<()> {
                 let i: u8 = arg(3).ok_or("missing inst")?.parse()?;
                 let m: u8 = arg(4).ok_or("missing mask")?.parse()?;
                 let s: u8 = arg(5).ok_or("missing state")?.parse()?;
-                cmd_set_attn(&sm, t, i, m, s);
+                cmd_set_attn(&sm, t, i, m, s)
             }
             Some(t_str) => {
                 let t: u8 = t_str.parse()?;
                 let i: u8 = arg(2).ok_or("missing idx")?.parse()?;
-                cmd_get_attn(&sm, t, i);
+                cmd_get_attn(&sm, t, i)
             }
-            None => return Err("env attn <type> <idx> | attn set <type> <idx> <mask> <state>".into()),
+            None => Err("env attn <type> <idx> | attn set <type> <idx> <mask> <state>".into()),
         },
         "ocp" => cmd_ocp(&sm, arg(1).ok_or("env ocp <text>")?),
         "intrusion" => cmd_intrusion(&sm),
         "pstray" => cmd_pstray(&sm),
         _ => unreachable!(),
     }
-
-    Ok(())
 }

@@ -122,8 +122,7 @@ pub fn run(g: &Global, args: &[String]) -> R<()> {
     eprintln!("watch serial for: 'Scanning N blocks from cpu' ... 'starting tftp' ... 'Finished tftp put'");
     eprintln!("expect file(s) {name}NNN.sd in the TFTP root");
 
-    sm.send_request_to(OPCODE_SCAN_DUMP, ev7, &payload)?;
-    match sm.recv() {
+    match sm.request_to(OPCODE_SCAN_DUMP, ev7, &payload) {
         Ok(resp) => println!(
             "CMM replied opcode=0x{:04x} result=0x{:04x} (0=ok, 0xf=scan failed)",
             resp.opcode, resp.result,
@@ -147,8 +146,7 @@ fn scan_mode(g: &Global, ev7: u32, cpu: u8, enable: bool) -> R<()> {
         fmt_ip(sm.dst_ip),
         fmt_ip(ev7),
     );
-    sm.send_request_to(OPCODE_EV7_SCAN_MODE, ev7, &payload)?;
-    match sm.recv() {
+    match sm.request_to(OPCODE_EV7_SCAN_MODE, ev7, &payload) {
         Ok(resp) => println!(
             "CMM replied opcode=0x{:04x} result=0x{:04x} (0=ok)",
             resp.opcode, resp.result

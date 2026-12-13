@@ -28,8 +28,7 @@ pub fn run(g: &Global, args: &[String]) -> R<()> {
     eprintln!("src: {}  udp_dst: {}  pkt_dst: {}  opcode: 0x{OPCODE_GET_VRM_STATUS:04x}",
         fmt_ip(sm.src_ip), fmt_ip(sm.dst_ip), fmt_ip(dst_ip));
 
-    sm.send_request_to(OPCODE_GET_VRM_STATUS, dst_ip, &[])?;
-    let resp = sm.recv()?;
+    let resp = sm.request_to(OPCODE_GET_VRM_STATUS, dst_ip, &[])?;
     eprintln!("response: opcode=0x{:04x} result=0x{:04x} payload={} bytes",
         resp.opcode, resp.result, resp.payload.len());
     if resp.result != 0 {

@@ -60,8 +60,7 @@ pub fn run(g: &Global, args: &[String]) -> R<()> {
         let chunk = remaining.min(EV7_READ_MAX_BYTES as u64);
         let count = (chunk / elem as u64) as u32;
         let payload = ev7_read_payload(space, cur, elem, count);
-        sm.send_request_to(OPCODE_EV7_READ, ev7, &payload)?;
-        let resp = sm.recv()?;
+        let resp = sm.request_to(OPCODE_EV7_READ, ev7, &payload)?;
         if raw {
             eprintln!(
                 "raw resp: opcode=0x{:04x} result=0x{:04x} payload_len={}",
