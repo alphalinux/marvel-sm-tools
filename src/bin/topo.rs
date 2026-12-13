@@ -12,8 +12,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let sm = SmSocket::connect(&target_ip, Duration::from_secs(5))?;
     eprintln!("src: {}  dst: {}", fmt_ip(sm.src_ip), fmt_ip(sm.dst_ip));
 
-    // 20-byte request: 16-byte header + 4 bytes padding
-    sm.send_request(OPCODE_GET_SYSTEM_TOPOLOGY, &[0u8; 4])?;
+    sm.send_request(OPCODE_GET_SYSTEM_TOPOLOGY, &[])?;
 
     let mut n = 0usize;
     println!("{:<5} {:>8}  {:>4}  {:<6}  raw bytes", "entry", "ip", "type", "result");
@@ -35,7 +34,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             OPCODE_DISCOVERY_CHANGE => {
                 eprintln!("discovery change, restarting");
-                sm.send_request(OPCODE_GET_SYSTEM_TOPOLOGY, &[0u8; 4])?;
+                sm.send_request(OPCODE_GET_SYSTEM_TOPOLOGY, &[])?;
                 n = 0;
                 continue;
             }

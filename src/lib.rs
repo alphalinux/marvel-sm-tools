@@ -4,6 +4,10 @@ use std::time::Duration;
 pub const SM_PORT: u16 = 711;
 pub const SM_MAGIC: u32 = 0xFEED_FACE;
 
+/// Shortest request body the MBM and CMM answer: requests under 20 bytes (the
+/// 16-byte header plus 4) are dropped, so short bodies are padded with zeros.
+pub const MIN_BODY: usize = 4;
+
 pub const OPCODE_GET_SYSTEM_TOPOLOGY: u16 = 0x0330;
 pub const OPCODE_END_OF_LIST: u16 = 0x3003;
 pub const OPCODE_DISCOVERY_CHANGE: u16 = 0x3002;
@@ -113,7 +117,11 @@ impl SmSocket {
     /// Send to PMUS socket but with a different dst_ip in the SM header,
     /// so PMUS forwards to the intended target (e.g. CMM).
     pub fn send_request_to(&self, opcode: u16, pkt_dst_ip: u32, payload: &[u8]) -> Result<(), Box<dyn std::error::Error>> {
-        let pkt = SmPacket::request(self.src_ip, pkt_dst_ip, opcode, payload);
+        let mut body = payload.to_vec();
+        if body.len() < MIN_BODY {
+            body.resize(MIN_BODY, 0);
+        }
+        let pkt = SmPacket::request(self.src_ip, pkt_dst_ip, opcode, &body);
         self.socket.send(&pkt.to_bytes())?;
         Ok(())
     }
