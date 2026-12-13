@@ -4,22 +4,21 @@
 // needs the port-driven scan dump instead.
 //
 // Usage:
-//   memread [--ev7-ip 10.0.1.1] [--space mem|csr|io|rambus]
+//   memread [--space mem|csr|io|rambus]
 //           [--elem 1|2|4|8] --addr 0xPHYS --len 0xN
 //   memread ... --raw            # dump full raw SM response (offset calibration)
 //
-// dst_ip = --ev7-ip routes the SM packet through PMUS to the CMM owning that
-// drawer (same routing as scandump's 0x50a).
+// --to names the EV7 (default 10.0.1.1, CPU 0); the PMUS forwards the packet
+// to the CMM owning that drawer (same routing as scandump's 0x50a).
 
 use crate::common::{dump_at, num, Global, R};
 use marvel_sm::{
-    ev7_read_payload, fmt_ip, parse_ipv4, EV7_READ_MAX_BYTES, EV7_SPACE_CSR,
+    ev7_ip, ev7_read_payload, fmt_ip, EV7_READ_MAX_BYTES, EV7_SPACE_CSR,
     EV7_SPACE_IO, EV7_SPACE_MEM, EV7_SPACE_RAMBUS, OPCODE_EV7_READ,
 };
 
 pub fn run(g: &Global, args: &[String]) -> R<()> {
     let mut args = args.iter().cloned();
-    let mut ev7_ip = "10.0.1.1".to_string();
     let mut space = EV7_SPACE_MEM;
     let mut elem: u8 = 1;
     let mut addr: u64 = 0;
@@ -29,7 +28,6 @@ pub fn run(g: &Global, args: &[String]) -> R<()> {
     while let Some(a) = args.next() {
         let mut next = || args.next().ok_or_else(|| format!("{a} needs a value"));
         match a.as_str() {
-            "--ev7-ip" => ev7_ip = next()?,
             "--space" => {
                 space = match next()?.as_str() {
                     "mem" => EV7_SPACE_MEM,
@@ -47,7 +45,7 @@ pub fn run(g: &Global, args: &[String]) -> R<()> {
         }
     }
 
-    let ev7 = parse_ipv4(&ev7_ip)?;
+    let ev7 = g.to.unwrap_or(ev7_ip(0));
     let sm = g.connect(10)?;
     eprintln!(
         "memread: space={space} elem={elem} addr=0x{addr:x} len=0x{len:x} via MBM {} -> EV7 {}",

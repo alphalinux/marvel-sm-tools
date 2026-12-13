@@ -95,13 +95,13 @@ EV7 and crash analysis:
                                      0x0B05 drain stored logout frames; --clear
                                      empties the log (changes state)
   crashdump --replay FILE [--out DIR] [--raw-only]  decode a capture offline
-  memread [--ev7-ip IP] [--space mem|csr|io|rambus] [--elem 1|2|4|8]
+  memread [--space mem|csr|io|rambus] [--elem 1|2|4|8]
           --addr ADDR --len LEN [--raw]            0x050E read EV7 memory or CSRs
-  scandump [--ev7-ip IP] [--cpu N] [--count N] [--tftp IP] [--name BASE]
+  scandump [--cpu N] [--count N] [--tftp IP] [--name BASE]
                                      0x050A JTAG scan dump, sent out over TFTP
   scandump --decode FILE [--cpu N] | --sd FILE | --sd-diff A B
          | --sd-decode FILE --map MAP.tsv          offline analysis
-  sysevent <ev7_ip> [--module-type N] [--unit-id N] [--condition N]
+  sysevent --to IP [--module-type N] [--unit-id N] [--condition N]
            [--cabinet N] [--drawer N] [--count N]
                                      0x0416 inject a 0x680 machine check (changes state)
 
@@ -109,10 +109,12 @@ Options:
   --mbm IP      PMUS to send through (default 10.253.0.1)
   --to IP       SM header destination; PMUS forwards to it. Defaults: the CMM
                 (10.0.1.0) for cmmstate/cpuinfo/post/fru/vrm, the EV7
-                (10.0.1.<cpu+1>) for ev7 commands, the PMUS (10.253.0.1) for
-                opcodes it services itself, otherwise the MBM node (10.0.0.1).
-                A forwarded opcode aimed at the PMUS loops forever on the MBM,
-                so smctl refuses that.
+                (10.0.1.<cpu+1>) for ev7 commands, CPU 0's EV7 (10.0.1.1) for
+                memread and scandump, the PMUS (10.253.0.1) for opcodes it
+                services itself, otherwise the MBM node (10.0.0.1). sysevent
+                requires it; rtc, part, crashdump and env commands other than
+                voltages and temps refuse it. A forwarded opcode aimed at the
+                PMUS loops forever on the MBM, so smctl refuses that.
   --timeout N   seconds to wait for a reply (default depends on the command)
   --yes         required for anything marked \"changes state\"
 ";
@@ -347,15 +349,22 @@ fn main() -> R<()> {
         }
         "env" => return env::run(&g, args),
         "vrm" => return vrm::run(&g, args),
-        "rtc" => return rtc::run(&g, args),
+        "rtc" => {
+            g.no_to("rtc")?;
+            return rtc::run(&g, args);
+        }
         "topo" => return topo::run(&g, args),
         "part" => {
+            g.no_to("part")?;
             return match args.first().map(String::as_str) {
                 Some(a) if partition::ACTIONS.contains(&a) => partition::run(&g, args),
                 _ => part::run(&g, args),
             }
         }
-        "crashdump" => return crashdump::run(&g, args),
+        "crashdump" => {
+            g.no_to("crashdump")?;
+            return crashdump::run(&g, args);
+        }
         "memread" => return memread::run(&g, args),
         "scandump" => return scandump::run(&g, args),
         "sysevent" => return sysevent::run(&g, args),

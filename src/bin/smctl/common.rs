@@ -25,6 +25,14 @@ impl Global {
         SmSocket::connect(&self.mbm, Duration::from_secs(secs))
     }
 
+    /// Refuse --to for a command that picks its own destination.
+    pub fn no_to(&self, cmd: &str) -> R<()> {
+        match self.to {
+            Some(_) => Err(format!("{cmd} does not take --to").into()),
+            None => Ok(()),
+        }
+    }
+
     /// Exit unless --yes was given. `what` names the action in the message.
     pub fn gate(&self, what: &str) {
         if !self.yes {

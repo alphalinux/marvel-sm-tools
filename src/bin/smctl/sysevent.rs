@@ -9,10 +9,10 @@
 // ready-bit; only confirmable during a real hang).
 //
 // Usage:
-//   sysevent <ev7_ip> [--module-type N] [--unit-id N]
+//   sysevent --to IP [--module-type N] [--unit-id N]
 //            [--condition N] [--cabinet N] [--drawer N] [--count N]
 //
-//   <ev7_ip>   target EV7's mgmt-LAN IP (SM dst_ip; CMM resolves the EV7 from it)
+//   --to IP    target EV7's mgmt-LAN IP (SM dst_ip; CMM resolves the EV7 from it)
 //   --count N  fire N times (default 1)
 //
 // Injecting changes state, so it needs --yes.
@@ -20,12 +20,11 @@
 // Numeric args accept decimal or 0x-hex.
 
 use crate::common::{num as parse_num, Global, R};
-use marvel_sm::{fmt_ip, inject_sysevent, parse_ipv4, SysEvent};
+use marvel_sm::{fmt_ip, inject_sysevent, SysEvent};
 
 pub fn run(g: &Global, args: &[String]) -> R<()> {
     let mut args = args.iter().cloned();
 
-    let mut ev7_ip: Option<String> = None;
     let mut ev = SysEvent::default();
     let mut count: u64 = 1;
 
@@ -39,22 +38,15 @@ pub fn run(g: &Global, args: &[String]) -> R<()> {
             "--drawer" => ev.drawer = parse_num(&next()?)? as u16,
             "--count" => count = parse_num(&next()?)?,
             "-h" | "--help" => {
-                eprintln!("usage: smctl sysevent <ev7_ip> [--module-type N] \
+                eprintln!("usage: smctl sysevent --to IP [--module-type N] \
                            [--unit-id N] [--condition N] [--cabinet N] [--drawer N] [--count N]");
                 return Ok(());
             }
-            s if s.starts_with("--") => return Err(format!("unknown flag {s}").into()),
-            s => {
-                if ev7_ip.is_some() {
-                    return Err(format!("unexpected argument {s}").into());
-                }
-                ev7_ip = Some(s.to_string());
-            }
+            s => return Err(format!("unknown argument {s}").into()),
         }
     }
 
-    let ev7_ip = ev7_ip.ok_or("missing <ev7_ip> (target EV7 mgmt IP)")?;
-    let ev7 = parse_ipv4(&ev7_ip)?;
+    let ev7 = g.to.ok_or("sysevent needs --to IP (the target EV7)")?;
 
     g.gate("sysevent");
     let sm = g.connect(3)?;

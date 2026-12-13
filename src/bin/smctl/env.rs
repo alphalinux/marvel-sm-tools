@@ -273,6 +273,9 @@ pub fn run(g: &Global, args: &[String]) -> R<()> {
         "voltages" | "temps" | "fans" | "switch" | "psstate" | "attn" | "intrusion" | "pstray" => {}
         other => return Err(format!("unknown env command {other:?}; {USAGE}").into()),
     }
+    if !matches!(sub, "voltages" | "temps") {
+        g.no_to(&format!("env {sub}"))?;
+    }
 
     let sm = g.connect(30)?;
 

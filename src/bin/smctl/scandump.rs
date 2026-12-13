@@ -11,7 +11,7 @@
 //   payload[12..]   base filename (nul-terminated) -> param_2
 //
 // Usage:
-//   scandump [--ev7-ip 10.0.1.1] [--cpu N] [--count N]
+//   scandump [--cpu N] [--count N]
 //            [--tftp 10.253.0.254] [--name BASE]
 //   scandump --decode FILE [--cpu N]
 //   scandump --sd FILE
@@ -19,8 +19,8 @@
 //   scandump --sd-decode FILE --map MAP.tsv
 //   scandump --scan-on CPU | --scan-off CPU   (0x0503, like ev7 halt; needs --yes)
 //
-// dst_ip = --ev7-ip routes the SM packet through PMUS to the CMM owning that
-// drawer; --cpu selects which EV7 in the dump call.
+// --to names the EV7 (default 10.0.1.1, CPU 0); the PMUS forwards the packet
+// to the CMM owning that drawer. --cpu selects which EV7 in the dump call.
 //
 // --sd FILE: parse a captured ".sd" scan-dump (ASCII "R: NN xx xx..." blocks)
 // and report block/bit counts. The CMM emits no register map, so this just
@@ -45,13 +45,13 @@
 
 use crate::common::{num as parse_num, Global, R};
 use marvel_sm::{
-    ev7_scan_mode_payload, fmt_ip, is_timeout, parse_ipv4, CnsArea, ScanDump, ScanRingMap,
+    ev7_ip, ev7_scan_mode_payload, fmt_ip, is_timeout, CnsArea, ScanDump, ScanRingMap,
     OPCODE_EV7_SCAN_MODE, OPCODE_SCAN_DUMP,
 };
 
 pub fn run(g: &Global, args: &[String]) -> R<()> {
     let mut args = args.iter().cloned();
-    let mut ev7_ip = "10.0.1.1".to_string();
+    let ev7 = g.to.unwrap_or(ev7_ip(0));
     let mut cpu: u8 = 0;
     let mut count: u16 = 0;
     let mut tftp = "10.253.0.254".to_string();
@@ -67,7 +67,6 @@ pub fn run(g: &Global, args: &[String]) -> R<()> {
     while let Some(a) = args.next() {
         let mut next = || args.next().ok_or_else(|| format!("{a} needs a value"));
         match a.as_str() {
-            "--ev7-ip" => ev7_ip = next()?,
             "--cpu" => cpu = parse_num(&next()?)? as u8,
             "--count" => count = parse_num(&next()?)? as u16,
             "--tftp" => tftp = next()?,
@@ -84,10 +83,10 @@ pub fn run(g: &Global, args: &[String]) -> R<()> {
     }
 
     if let Some(c) = scan_on {
-        return scan_mode(g, &ev7_ip, c, true);
+        return scan_mode(g, ev7, c, true);
     }
     if let Some(c) = scan_off {
-        return scan_mode(g, &ev7_ip, c, false);
+        return scan_mode(g, ev7, c, false);
     }
 
     if let Some(path) = decode {
@@ -104,7 +103,6 @@ pub fn run(g: &Global, args: &[String]) -> R<()> {
         return decode_sd(&path, &map);
     }
 
-    let ev7 = parse_ipv4(&ev7_ip)?;
     let tftp_octets: std::net::Ipv4Addr = tftp.parse()?;
     let nb = name.as_bytes();
 
@@ -139,9 +137,8 @@ pub fn run(g: &Global, args: &[String]) -> R<()> {
 }
 
 /// Send SM opcode 0x0503 to scan-enable (halt-scan) or disable an EV7.
-fn scan_mode(g: &Global, ev7_ip: &str, cpu: u8, enable: bool) -> R<()> {
+fn scan_mode(g: &Global, ev7: u32, cpu: u8, enable: bool) -> R<()> {
     g.gate(if enable { "scandump --scan-on" } else { "scandump --scan-off" });
-    let ev7 = parse_ipv4(ev7_ip)?;
     let sm = g.connect(10)?;
     let payload = ev7_scan_mode_payload(cpu, enable);
     eprintln!(
