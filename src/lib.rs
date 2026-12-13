@@ -1,6 +1,9 @@
 use std::net::{IpAddr, UdpSocket};
 use std::time::Duration;
 
+mod mgmt;
+pub use mgmt::*;
+
 pub const SM_PORT: u16 = 711;
 pub const SM_MAGIC: u32 = 0xFEED_FACE;
 
@@ -387,7 +390,7 @@ pub struct LogoutFrame {
 // Field readers for packets and reply payloads. Multi-byte fields are little
 // endian except IPv4 addresses. They panic past the end of `b`, so check the
 // length first.
-fn field<const N: usize>(b: &[u8], off: usize) -> [u8; N] {
+pub(crate) fn field<const N: usize>(b: &[u8], off: usize) -> [u8; N] {
     *b[off..].first_chunk().expect("field past the end of the buffer")
 }
 pub fn rd_u16(b: &[u8], off: usize) -> u16 {

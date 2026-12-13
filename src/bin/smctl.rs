@@ -1,0 +1,431 @@
+// smctl: management-plane commands for a single-partition box.
+//
+//   smctl [--mbm IP] [--to IP] [--yes] <command> ...
+//
+//   errlog count                       0x0B02 index range and last timestamp
+//   errlog entry <n>                   0x0B04 one flash log entry
+//   errlog dump                        every entry from min to max
+//   errlog clear                       0x0B03 (changes state)
+//   pmu subscribe|renew|unsubscribe    0x0B07/08/09 alert subscription
+//   pmu watch                          subscribe, renew before the 300 s TTL, print pushes
+//   fwver [cab drw]                    0x0801 firmware version
+//   query cmmstate|cpuinfo|post|mbmcfg|pbmcfg|partdb [hex bytes...]
+//                                      0x0310/0311/050B/0321/0322/0323, response dumped raw
+//   fru <device> [offset] [len]        0x0A01 FRU/EEROM read from the CMM (len < 0x200)
+//   echo [len]                         0x0E07 liveness check; the CMM (--to 10.0.1.0) answers
+//   knob get <name>                    0x0E01 read a server management variable
+//   knob set <name> <value>            0x0E02 write one (changes state)
+//   ev7 reset <cpu> on|off             0x0501 (changes state)
+//   ev7 pulse <cpu>                    0x0502 (changes state)
+//   ev7 halt <cpu> on|off              0x0503 scan-mode halt (changes state)
+//   vcons port|create [hp sp]          0x0701 look up the console address and port
+//                                      (create is an alias; 0x0703 has no handler)
+//   vcons attach [hp sp]               look up, then connect (line mode, EOF to leave)
+//   vcons disconnect <port>            0x0E0B (changes state)
+//   resetmicro cmm|mbm|all|<ip>        0x0E0A reset a micro (changes state)
+//   raw <opcode> [hex bytes...]        anything else (changes state)
+//
+// --mbm IP   PMUS to send through (default 10.253.0.1)
+// --to IP    SM header destination; PMUS forwards to it. Defaults: the CMM
+//            (10.0.1.0) for cmmstate/cpuinfo/post, the EV7 (10.0.1.<cpu+1>) for
+//            ev7 commands, the PMUS (10.253.0.1) for opcodes it services itself,
+//            otherwise the MBM node (10.0.0.1). A forwarded opcode aimed at the
+//            PMUS loops forever on the MBM, so smctl refuses that.
+// --timeout N  seconds to wait for a reply (default 15; the MBM is slow)
+// --yes      required for anything marked "changes state"
+//
+// Layouts are from sm-protocol.md and the CMM firmware; replies whose layout
+// is not known are dumped raw.
+
+use marvel_sm::*;
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::time::{Duration, Instant};
+
+type R<T> = Result<T, Box<dyn std::error::Error>>;
+
+fn num(s: &str) -> R<u64> {
+    let s = s.trim();
+    match s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+        Some(h) => Ok(u64::from_str_radix(h, 16)?),
+        None => Ok(s.parse()?),
+    }
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect::<Vec<_>>().join(" ")
+}
+
+fn dump(b: &[u8]) {
+    for (i, chunk) in b.chunks(16).enumerate() {
+        let text: String = chunk
+            .iter()
+            .map(|&c| if (0x20..0x7f).contains(&c) { c as char } else { '.' })
+            .collect();
+        println!("{:04x}  {:<47}  {}", i * 16, hex(chunk), text);
+    }
+}
+
+fn hex_bytes(args: &[String]) -> R<Vec<u8>> {
+    args.iter()
+        .map(|h| u8::from_str_radix(h.trim_start_matches("0x"), 16).map_err(Into::into))
+        .collect()
+}
+
+struct Ctx {
+    sm: SmSocket,
+    to: Option<u32>,
+    yes: bool,
+}
+
+impl Ctx {
+    fn gate(&self, what: &str) {
+        if !self.yes {
+            eprintln!("REFUSING: '{what}' changes state. Re-run with --yes to proceed.");
+            std::process::exit(2);
+        }
+    }
+
+    /// Send and print the status line. `default_to` applies when --to is absent.
+    fn call(&self, opcode: u16, default_to: Option<u32>, payload: &[u8]) -> R<SmPacket> {
+        let dst = match choose_dst(opcode, self.to, default_to, self.sm.dst_ip) {
+            Ok(d) => d,
+            Err(e) => {
+                eprintln!("REFUSING: {e}");
+                std::process::exit(2);
+            }
+        };
+        eprintln!("0x{opcode:04x} -> {} payload={}", fmt_ip(dst), hex(payload));
+        let resp = self.sm.request_to(opcode, dst, payload)?;
+        eprintln!("response: opcode=0x{:04x} result=0x{:04x}  {} payload bytes", resp.opcode, resp.result, resp.payload.len());
+        Ok(resp)
+    }
+
+    /// Dump the reply payload, then exit 1 if it carries an error status.
+    fn show(&self, resp: &SmPacket) {
+        if !resp.payload.is_empty() {
+            dump(&resp.payload);
+        }
+        fail_on(resp);
+    }
+}
+
+/// Exit 1 when a reply carries an error status.
+fn fail_on(resp: &SmPacket) {
+    if resp.result != 0 {
+        std::process::exit(1);
+    }
+}
+
+fn errlog(c: &Ctx, a: &[String]) -> R<()> {
+    match a.first().map(String::as_str) {
+        Some("count") => {
+            let r = c.call(OPCODE_ERR_LOG_COUNT, None, &[])?;
+            if let Some(range) = ErrLogRange::parse(&r.payload) {
+                println!(
+                    "entries {}..{}  last timestamp {}",
+                    range.min,
+                    range.max,
+                    fmt_log_timestamp(&range.last_timestamp)
+                );
+            }
+            c.show(&r);
+        }
+        Some("entry") => {
+            let idx = num(a.get(1).ok_or("errlog entry <n>")?)? as u16;
+            let r = c.call(OPCODE_ERR_LOG_ENTRY, None, &err_log_entry_payload(idx))?;
+            match ErrLogEntry::parse(&r.payload) {
+                Some(e) => println!("#{} {} kind={} {}", e.index, fmt_log_timestamp(&e.timestamp), e.kind, e.text),
+                None => dump(&r.payload),
+            }
+            fail_on(&r);
+        }
+        Some("dump") => {
+            let r = c.call(OPCODE_ERR_LOG_COUNT, None, &[])?;
+            let range = ErrLogRange::parse(&r.payload).ok_or("short 0x0B02 reply")?;
+            for idx in range.min..=range.max {
+                // One request at a time; a timeout aborts the dump (no retries).
+                std::thread::sleep(Duration::from_millis(500));
+                let e = c.call(OPCODE_ERR_LOG_ENTRY, None, &err_log_entry_payload(idx))?;
+                match ErrLogEntry::parse(&e.payload) {
+                    Some(en) if e.result == 0 => {
+                        println!("#{} {} kind={} {}", en.index, fmt_log_timestamp(&en.timestamp), en.kind, en.text)
+                    }
+                    _ => {
+                        println!("--- entry {idx}: result=0x{:04x}, {} bytes", e.result, e.payload.len());
+                        dump(&e.payload);
+                    }
+                }
+            }
+        }
+        Some("clear") => {
+            c.gate("errlog clear");
+            let r = c.call(OPCODE_ERR_LOG_CLEAR, None, &[])?;
+            c.show(&r);
+        }
+        _ => return Err("errlog count|entry <n>|dump|clear".into()),
+    }
+    Ok(())
+}
+
+fn pmu(c: &Ctx, a: &[String]) -> R<()> {
+    match a.first().map(String::as_str) {
+        Some("subscribe") => c.show(&c.call(OPCODE_PMU_SUBSCRIBE, None, &[])?),
+        Some("renew") => c.show(&c.call(OPCODE_PMU_RENEW, None, &[])?),
+        Some("unsubscribe") => c.show(&c.call(OPCODE_PMU_UNSUBSCRIBE, None, &[])?),
+        Some("watch") => {
+            let r = c.call(OPCODE_PMU_SUBSCRIBE, None, &[])?;
+            // Subscribe answers 0xb00d rather than 0 on success, so report the
+            // result and carry on.
+            println!("subscribe: result=0x{:04x} {}", r.result, hex(&r.payload));
+            let mut last = Instant::now();
+            let renew_every = Duration::from_secs(PMU_TTL_SECS * 4 / 5);
+            loop {
+                match c.sm.recv() {
+                    Ok(p) => {
+                        let sub = p.payload.first().copied();
+                        println!(
+                            "push: opcode=0x{:04x} result=0x{:04x} from {} subtype={:?} {} bytes",
+                            p.opcode,
+                            p.result,
+                            fmt_ip(p.src_ip),
+                            sub,
+                            p.payload.len()
+                        );
+                        dump(&p.payload);
+                    }
+                    Err(e) if is_timeout(&*e) => {}
+                    Err(e) => return Err(e),
+                }
+                if last.elapsed() >= renew_every {
+                    let r = c.call(OPCODE_PMU_RENEW, None, &[])?;
+                    println!("renew: result=0x{:04x}", r.result);
+                    last = Instant::now();
+                }
+            }
+        }
+        _ => return Err("pmu subscribe|renew|unsubscribe|watch".into()),
+    }
+    Ok(())
+}
+
+fn vcons(c: &Ctx, a: &[String]) -> R<()> {
+    let lookup = |hp: u8, sp: u8| -> R<(u32, u16)> {
+        let r = c.call(OPCODE_GET_TELNET_ADDR, None, &telnet_lookup_payload(hp, sp))?;
+        dump(&r.payload);
+        if r.result != 0 {
+            return Err(format!("console lookup failed: result 0x{:04x}", r.result).into());
+        }
+        telnet_addr_from_response(&r.payload).ok_or_else(|| "no console address in the reply".into())
+    };
+    let hp_sp = |a: &[String]| -> R<(u8, u8)> {
+        Ok((
+            a.get(1).map(|s| num(s)).transpose()?.unwrap_or(0) as u8,
+            a.get(2).map(|s| num(s)).transpose()?.unwrap_or(0) as u8,
+        ))
+    };
+    match a.first().map(String::as_str) {
+        // `create` is an alias: the firmware assigns the console port when the
+        // sub-partition is created and nothing services 0x0703 (CreateTelnet), so
+        // asking for the port is the whole job.
+        Some("port") | Some("create") => {
+            let (hp, sp) = hp_sp(a)?;
+            let (ip, port) = lookup(hp, sp)?;
+            println!("virtual console for hp {hp} sp {sp}: {}:{port}", fmt_ip(ip));
+        }
+        Some("attach") => {
+            let (hp, sp) = hp_sp(a)?;
+            let (ip, port) = lookup(hp, sp)?;
+            eprintln!("connecting to {}:{port}; EOF (Ctrl-D) to leave", fmt_ip(ip));
+            attach(&fmt_ip(ip), port)?;
+        }
+        Some("disconnect") => {
+            c.gate("vcons disconnect");
+            let port = num(a.get(1).ok_or("vcons disconnect <port>")?)? as u16;
+            c.show(&c.call(OPCODE_DISCONNECT_PORT, None, &disconnect_port_payload(port))?);
+        }
+        _ => return Err("vcons port|create|attach [hp sp] | disconnect <port>".into()),
+    }
+    Ok(())
+}
+
+/// Line-mode telnet: stdin to the socket, socket to stdout, options refused.
+fn attach(host: &str, port: u16) -> R<()> {
+    let mut sock = TcpStream::connect((host, port))?;
+    let mut rx = sock.try_clone()?;
+    let mut tx = sock.try_clone()?;
+    let reader = std::thread::spawn(move || {
+        let mut buf = [0u8; 4096];
+        let mut out = std::io::stdout();
+        while let Ok(n) = rx.read(&mut buf) {
+            if n == 0 {
+                break;
+            }
+            let (text, reply) = telnet_filter(&buf[..n]);
+            let _ = out.write_all(&text);
+            let _ = out.flush();
+            if !reply.is_empty() && tx.write_all(&reply).is_err() {
+                break;
+            }
+        }
+    });
+    let mut stdin = std::io::stdin();
+    let mut buf = [0u8; 1024];
+    while let Ok(n) = stdin.read(&mut buf) {
+        if n == 0 || sock.write_all(&buf[..n]).is_err() {
+            break;
+        }
+    }
+    let _ = sock.shutdown(std::net::Shutdown::Both);
+    let _ = reader.join();
+    Ok(())
+}
+
+fn main() -> R<()> {
+    let mut mbm = "10.253.0.1".to_string();
+    let mut to: Option<u32> = None;
+    let mut yes = false;
+    let mut timeout = 15u64;
+    let mut rest: Vec<String> = Vec::new();
+    let mut it = std::env::args().skip(1);
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--mbm" => mbm = it.next().ok_or("--mbm needs a value")?,
+            "--to" => to = Some(parse_ipv4(&it.next().ok_or("--to needs a value")?)?),
+            "--yes" => yes = true,
+            "--timeout" => timeout = num(&it.next().ok_or("--timeout needs seconds")?)?,
+            _ => rest.push(a),
+        }
+    }
+    let cmd = rest.first().cloned().ok_or("missing command; see the header of smctl.rs")?;
+    let args = &rest[1..];
+    let sm = SmSocket::connect(&mbm, Duration::from_secs(timeout))?;
+    let c = Ctx { sm, to, yes };
+
+    match cmd.as_str() {
+        "errlog" => errlog(&c, args)?,
+        "pmu" => pmu(&c, args)?,
+        "vcons" => vcons(&c, args)?,
+        "fwver" => {
+            let cab = args.first().map(|s| num(s)).transpose()?.unwrap_or(0) as u8;
+            let drw = args.get(1).map(|s| num(s)).transpose()?.unwrap_or(0) as u8;
+            let r = c.call(OPCODE_GET_FW_VERSION, None, &fw_version_payload(cab, drw))?;
+            if let Some(v) = longest_ascii_run(&r.payload) {
+                println!("version: {v}");
+            }
+            c.show(&r);
+        }
+        "query" => {
+            let which = args.first().map(String::as_str).ok_or("query <what> [hex bytes...]")?;
+            let (op, def) = match which {
+                "cmmstate" => (OPCODE_GET_CMM_STATE, Some(CMM_NODE_IP)),
+                "cpuinfo" => (OPCODE_GET_CPU_INFO, Some(CMM_NODE_IP)),
+                "post" => (OPCODE_EV7_POST_STATUS, Some(CMM_NODE_IP)),
+                "mbmcfg" => (OPCODE_GET_MBM_CONFIG, None),
+                "pbmcfg" => (OPCODE_GET_PBM_CONFIG, None),
+                "partdb" => (OPCODE_GET_PART_DB, None),
+                other => return Err(format!("unknown query {other:?}").into()),
+            };
+            c.show(&c.call(op, def, &hex_bytes(&args[1..])?)?);
+        }
+        "fru" => {
+            // fru <device> [offset] [len]; the CMM answers (--to overrides).
+            let dev = num(args.first().ok_or("fru <device> [offset] [len]")?)? as u16;
+            let off = args.get(1).map(|s| num(s)).transpose()?.unwrap_or(0) as u16;
+            let len = args.get(2).map(|s| num(s)).transpose()?.unwrap_or(64) as u16;
+            let r = c.call(OPCODE_GET_EEROM, Some(CMM_NODE_IP), &fru_read_payload(dev, off, len)?)?;
+            match fru_read_reply(&r.payload) {
+                Some(data) => {
+                    println!("{} bytes from device {dev} offset {off}:", data.len());
+                    dump(data);
+                }
+                None => dump(&r.payload),
+            }
+            fail_on(&r);
+        }
+        "echo" => {
+            let len = args.first().map(|s| num(s)).transpose()?.unwrap_or(32) as usize;
+            let want = echo_payload(len);
+            let r = c.call(OPCODE_ECHO, None, &want)?;
+            // The CMM sends the same length and bytes back.
+            let echoed = r.payload.starts_with(&want);
+            let ok = r.result == 0 && echoed;
+            println!("echo {} ({} bytes sent, echoed back: {echoed})", if ok { "OK" } else { "FAILED" }, want.len());
+            if !ok {
+                c.show(&r);
+                std::process::exit(1);
+            }
+        }
+        "knob" => match args.first().map(String::as_str) {
+            Some("get") => {
+                let name = args.get(1).ok_or("knob get <name>")?;
+                let r = c.call(OPCODE_GET_KNOB, None, &get_knob_payload(name)?)?;
+                for s in c_strings(&r.payload) {
+                    println!("string: {s}");
+                }
+                c.show(&r);
+            }
+            Some("set") => {
+                c.gate("knob set");
+                let (name, val) = (args.get(1).ok_or("knob set <name> <value>")?, args.get(2).ok_or("knob set <name> <value>")?);
+                c.show(&c.call(OPCODE_SET_KNOB, None, &set_knob_payload(name, val)?)?);
+            }
+            _ => return Err("knob get <name> | set <name> <value>".into()),
+        },
+        "ev7" => {
+            let sub = args.first().map(String::as_str).ok_or("ev7 reset|pulse|halt <cpu> ...")?;
+            let cpu = num(args.get(1).ok_or("ev7: missing <cpu>")?)? as u8;
+            let onoff = |i: usize| -> R<bool> {
+                match args.get(i).map(String::as_str) {
+                    Some("on") => Ok(true),
+                    Some("off") => Ok(false),
+                    _ => Err("expected on|off".into()),
+                }
+            };
+            let (op, payload) = match sub {
+                "reset" => (OPCODE_EV7_RESET, ev7_reset_payload(cpu, onoff(2)?)),
+                "pulse" => (OPCODE_EV7_PULSED_RESET, ev7_reset_payload(cpu, true)),
+                "halt" => (OPCODE_EV7_SCAN_MODE, ev7_scan_mode_payload(cpu, onoff(2)?)),
+                other => return Err(format!("unknown ev7 command {other:?}").into()),
+            };
+            c.gate(&format!("ev7 {sub} {cpu}"));
+            c.show(&c.call(op, Some(ev7_ip(cpu)), &payload)?);
+        }
+        "resetmicro" => {
+            // Targets: cmm, mbm, all (CMM first so the MBM reset cannot cut it
+            // short), or a micro's IP. The micro to reset is the packet's
+            // destination; the CMM handles 0x0E0A with smlan_reboot.
+            let what = args.first().map(String::as_str).ok_or("resetmicro cmm|mbm|all|<ip>")?;
+            let targets: Vec<u32> = match what {
+                "cmm" => vec![CMM_NODE_IP],
+                "mbm" => vec![MBM_NODE_IP],
+                "all" => vec![CMM_NODE_IP, MBM_NODE_IP],
+                ip => vec![parse_ipv4(ip)?],
+            };
+            c.gate(&format!("resetmicro {what}"));
+            for (i, ip) in targets.iter().enumerate() {
+                if i > 0 {
+                    std::thread::sleep(Duration::from_secs(2));
+                }
+                // A micro that resets before it answers never acks, so a
+                // timeout here is expected, not a failure.
+                match c.call(OPCODE_RESET_MICRO, Some(*ip), &[]) {
+                    Ok(r) if r.result == 0 => println!("{}: reset acknowledged", fmt_ip(*ip)),
+                    Ok(r) => println!("{}: result 0x{:04x}", fmt_ip(*ip), r.result),
+                    Err(e) => println!("{}: no ack ({e}); it may have reset before replying", fmt_ip(*ip)),
+                }
+            }
+            if targets.contains(&MBM_NODE_IP) {
+                println!("MBM reset: allow about 2 minutes, and wait for MBM> on the console before sending anything.");
+                println!("Whether the MBM services 0x0E0A for itself is unconfirmed; check the console.");
+            }
+        }
+        "raw" => {
+            c.gate("raw");
+            let op = num(args.first().ok_or("raw <opcode> [bytes]")?)? as u16;
+            c.show(&c.call(op, None, &hex_bytes(&args[1..])?)?);
+        }
+        other => return Err(format!("unknown command {other:?}").into()),
+    }
+    Ok(())
+}
