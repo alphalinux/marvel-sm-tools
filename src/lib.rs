@@ -131,6 +131,30 @@ impl SmSocket {
         let n = self.socket.recv(&mut buf)?;
         SmPacket::parse(&buf[..n]).ok_or_else(|| "response parse failed".into())
     }
+
+    /// Send a request to the socket's own destination and return its reply.
+    pub fn request(&self, opcode: u16, payload: &[u8]) -> Result<SmPacket, Box<dyn std::error::Error>> {
+        self.request_to(opcode, self.dst_ip, payload)
+    }
+
+    /// Send a request with `pkt_dst_ip` in the header and return its reply.
+    /// Replies can arrive seconds late, and a late reply lands in whichever
+    /// process holds port 711 next, so replies to other opcodes are skipped.
+    pub fn request_to(&self, opcode: u16, pkt_dst_ip: u32, payload: &[u8]) -> Result<SmPacket, Box<dyn std::error::Error>> {
+        self.send_request_to(opcode, pkt_dst_ip, payload)?;
+        loop {
+            let resp = self.recv()?;
+            if resp.opcode & 0x7fff == opcode {
+                return Ok(resp);
+            }
+        }
+    }
+}
+
+/// True when `e` is a socket read timeout: no reply arrived in time.
+pub fn is_timeout(e: &(dyn std::error::Error + 'static)) -> bool {
+    e.downcast_ref::<std::io::Error>()
+        .is_some_and(|e| matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut))
 }
 
 #[derive(Debug)]
@@ -799,8 +823,7 @@ pub fn get_next_logout(
     sm: &SmSocket,
     cursor: &LogoutCursor,
 ) -> Result<LogoutResult, Box<dyn std::error::Error>> {
-    sm.send_request(OPCODE_GET_NEXT_LOGOUT, &cursor.payload())?;
-    let resp = sm.recv()?;
+    let resp = sm.request(OPCODE_GET_NEXT_LOGOUT, &cursor.payload())?;
 
     // Firmware returns 0xffffffff (-> low 16 bits 0xffff in the result field)
     // when no further logout is available.
@@ -825,8 +848,7 @@ pub fn get_next_logout(
 /// Acknowledge / clear the stored CDL log (opcode 0xB06). Call only after a
 /// successful, confirmed drain.
 pub fn clear_cdl(sm: &SmSocket) -> Result<(), Box<dyn std::error::Error>> {
-    sm.send_request(OPCODE_CLEAR_CDL, &[0u8; 12])?;
-    let _ = sm.recv()?; // best-effort ack
+    sm.request(OPCODE_CLEAR_CDL, &[0u8; 12])?; // best-effort ack
     Ok(())
 }
 
@@ -884,18 +906,11 @@ pub fn inject_sysevent(
     ev7_ip: u32,
     ev: &SysEvent,
 ) -> Result<Option<SmPacket>, Box<dyn std::error::Error>> {
-    sm.send_request_to(OPCODE_INJECT_SYSEVENT, ev7_ip, &ev.to_payload())?;
-    match sm.recv() {
+    match sm.request_to(OPCODE_INJECT_SYSEVENT, ev7_ip, &ev.to_payload()) {
         Ok(resp) => Ok(Some(resp)),
-        Err(e) => {
-            // A read timeout is expected if the firmware does not ack.
-            if let Some(io) = e.downcast_ref::<std::io::Error>() {
-                if matches!(io.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) {
-                    return Ok(None);
-                }
-            }
-            Err(e)
-        }
+        // A read timeout is expected if the firmware does not ack.
+        Err(e) if is_timeout(&*e) => Ok(None),
+        Err(e) => Err(e),
     }
 }
 
@@ -920,8 +935,7 @@ pub fn partition_action(
     if opcode == OPCODE_PART_RESET {
         payload[2] = if diag_skip { 1 } else { 0 }; // body +0x12
     }
-    sm.send_request(opcode, &payload)?;
-    sm.recv()
+    sm.request(opcode, &payload)
 }
 
 // ---------------------------------------------------------------------------
@@ -1007,8 +1021,7 @@ impl std::fmt::Display for BaseTime {
 
 /// GET BASE TIME (0x0D01). Empty request body; response carries the 6 date bytes.
 pub fn get_base_time(sm: &SmSocket) -> Result<(BaseTime, SmPacket), Box<dyn std::error::Error>> {
-    sm.send_request(OPCODE_GET_BASE_TIME, &[])?;
-    let resp = sm.recv()?;
+    let resp = sm.request(OPCODE_GET_BASE_TIME, &[])?;
     if resp.result != 0 {
         return Err(format!("GET BASE TIME error: 0x{:04x}", resp.result).into());
     }
@@ -1022,8 +1035,7 @@ pub fn set_base_time(
     sm: &SmSocket,
     bt: &BaseTime,
 ) -> Result<SmPacket, Box<dyn std::error::Error>> {
-    sm.send_request(OPCODE_SET_BASE_TIME, &bt.to_payload())?;
-    let resp = sm.recv()?;
+    let resp = sm.request(OPCODE_SET_BASE_TIME, &bt.to_payload())?;
     if resp.result != 0 {
         return Err(format!("SET BASE TIME error: 0x{:04x}", resp.result).into());
     }
@@ -1088,8 +1100,7 @@ pub fn get_part_delta_time(
     let mut payload = [0u8; 4];
     payload[0] = hp;
     payload[1] = sp;
-    sm.send_request(OPCODE_GET_PART_DELTA_TIME, &payload)?;
-    let resp = sm.recv()?;
+    let resp = sm.request(OPCODE_GET_PART_DELTA_TIME, &payload)?;
     if resp.result != 0 {
         return Err(format!("GET PARTITION DELTA TIME error: 0x{:04x}", resp.result).into());
     }
@@ -1110,8 +1121,7 @@ pub fn distribute_base_time(
     sm: &SmSocket,
     bt: &BaseTime,
 ) -> Result<SmPacket, Box<dyn std::error::Error>> {
-    sm.send_request(OPCODE_DISTRIBUTE_BASE_TIME, &bt.to_payload())?;
-    sm.recv()
+    sm.request(OPCODE_DISTRIBUTE_BASE_TIME, &bt.to_payload())
 }
 
 /// SET PARTITION DELTA TIME (0x0D04). Request body: hp @+0x10, sp @+0x11, then
@@ -1128,8 +1138,7 @@ pub fn set_part_delta_time(
     payload[0] = hp;
     payload[1] = sp;
     payload[2..8].copy_from_slice(&delta.to_bytes());
-    sm.send_request(OPCODE_SET_PART_DELTA_TIME, &payload)?;
-    let resp = sm.recv()?;
+    let resp = sm.request(OPCODE_SET_PART_DELTA_TIME, &payload)?;
     if resp.result != 0 {
         return Err(format!("SET PARTITION DELTA TIME error: 0x{:04x}", resp.result).into());
     }
@@ -1150,8 +1159,7 @@ pub fn set_part_delta_time(
 /// This helper still issues the request; expect the 0x0005 error until that patch
 /// is flashed. See sm-protocol.md "GetMicroUptime (0x0D06)".
 pub fn get_micro_uptime(sm: &SmSocket) -> Result<(u32, SmPacket), Box<dyn std::error::Error>> {
-    sm.send_request(OPCODE_GET_MICRO_UPTIME, &[])?;
-    let resp = sm.recv()?;
+    let resp = sm.request(OPCODE_GET_MICRO_UPTIME, &[])?;
     if resp.result != 0 {
         return Err(format!("GET MICRO UPTIME error: 0x{:04x}", resp.result).into());
     }
@@ -1198,8 +1206,7 @@ pub fn part_request(
     opcode: u16,
     payload: &[u8],
 ) -> Result<SmPacket, Box<dyn std::error::Error>> {
-    sm.send_request(opcode, payload)?;
-    sm.recv()
+    sm.request(opcode, payload)
 }
 
 fn put_name(buf: &mut [u8], name: &str) -> Result<(), Box<dyn std::error::Error>> {
