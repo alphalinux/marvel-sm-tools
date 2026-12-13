@@ -1,4 +1,4 @@
-use marvel_sm::{fmt_ip, parse_ipv4, SmSocket, OPCODE_GET_VRM_STATUS};
+use marvel_sm::{fmt_ip, parse_ipv4, rd_u16, SmSocket, OPCODE_GET_VRM_STATUS};
 use std::time::Duration;
 
 // Get VRM Status (0x090F). The CMM implements it as
@@ -43,7 +43,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         eprintln!("response too short: {p:02x?}");
         std::process::exit(1);
     }
-    let w = |i: usize| u16::from_le_bytes([p[i], p[i + 1]]);
+    let w = |i: usize| rd_u16(p, i);
     let (presence, power, faults) = (w(0), w(2), w(6));
 
     let slots: Vec<String> = (0..12).filter(|b| presence >> b & 1 != 0).map(|b| b.to_string()).collect();

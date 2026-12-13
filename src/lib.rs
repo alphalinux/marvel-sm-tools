@@ -173,11 +173,11 @@ impl SmPacket {
             return None;
         }
         Some(Self {
-            src_ip: u32::from_be_bytes(buf[0..4].try_into().unwrap()),
-            dst_ip: u32::from_be_bytes(buf[4..8].try_into().unwrap()),
-            identifier: u32::from_le_bytes(buf[8..12].try_into().unwrap()),
-            opcode: u16::from_le_bytes(buf[12..14].try_into().unwrap()),
-            result: u16::from_le_bytes(buf[14..16].try_into().unwrap()),
+            src_ip: rd_ip(buf, 0),
+            dst_ip: rd_ip(buf, 4),
+            identifier: rd_u32(buf, 8),
+            opcode: rd_u16(buf, 12),
+            result: rd_u16(buf, 14),
             payload: buf[16..].to_vec(),
         })
     }
@@ -200,7 +200,7 @@ impl TopologyNode {
         let mut raw = [0u8; 32];
         raw.copy_from_slice(&data[..32]);
         // IP and type offsets are guesses pending live data; adjust after first run
-        let ip = u32::from_be_bytes(raw[0..4].try_into().unwrap());
+        let ip = rd_ip(&raw, 0);
         let node_type = raw[4];
         Some(Self { ip, node_type, raw })
     }
@@ -360,14 +360,26 @@ pub struct LogoutFrame {
     pub subpackets: Vec<Subpacket>,
 }
 
-fn rd_u16(b: &[u8], off: usize) -> u16 {
-    u16::from_le_bytes(b[off..off + 2].try_into().unwrap())
+// Field readers for packets and reply payloads. Multi-byte fields are little
+// endian except IPv4 addresses. They panic past the end of `b`, so check the
+// length first.
+fn field<const N: usize>(b: &[u8], off: usize) -> [u8; N] {
+    *b[off..].first_chunk().expect("field past the end of the buffer")
 }
-fn rd_u32(b: &[u8], off: usize) -> u32 {
-    u32::from_le_bytes(b[off..off + 4].try_into().unwrap())
+pub fn rd_u16(b: &[u8], off: usize) -> u16 {
+    u16::from_le_bytes(field(b, off))
 }
-fn rd_u64(b: &[u8], off: usize) -> u64 {
-    u64::from_le_bytes(b[off..off + 8].try_into().unwrap())
+pub fn rd_i16(b: &[u8], off: usize) -> i16 {
+    i16::from_le_bytes(field(b, off))
+}
+pub fn rd_u32(b: &[u8], off: usize) -> u32 {
+    u32::from_le_bytes(field(b, off))
+}
+pub fn rd_u64(b: &[u8], off: usize) -> u64 {
+    u64::from_le_bytes(field(b, off))
+}
+pub fn rd_ip(b: &[u8], off: usize) -> u32 {
+    u32::from_be_bytes(field(b, off))
 }
 
 impl LogoutFrame {
@@ -1042,7 +1054,7 @@ impl PartDelta {
             seconds: p[0] as i8,
             minutes: p[1] as i8,
             hours: p[2] as i8,
-            days: i16::from_le_bytes([p[4], p[5]]),
+            days: rd_i16(p, 4),
         })
     }
 
@@ -1146,7 +1158,7 @@ pub fn get_micro_uptime(sm: &SmSocket) -> Result<(u32, SmPacket), Box<dyn std::e
     if resp.payload.len() < 4 {
         return Err("GET MICRO UPTIME payload too short".into());
     }
-    let uptime = u32::from_le_bytes(resp.payload[0..4].try_into().unwrap());
+    let uptime = rd_u32(&resp.payload, 0);
     Ok((uptime, resp))
 }
 

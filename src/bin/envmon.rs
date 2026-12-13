@@ -1,5 +1,5 @@
 use marvel_sm::{
-    SmSocket,
+    rd_i16, rd_u16, rd_u32, SmSocket,
     OPCODE_GET_VOLTAGE, OPCODE_GET_TEMPERATURE, OPCODE_GET_FAN_RPM,
     OPCODE_SET_FAN_SPEED, OPCODE_SET_OCP_DISPLAY, OPCODE_SET_ATTENTION,
     OPCODE_GET_SWITCH_STATE, OPCODE_GET_PS_STATE, OPCODE_GET_ATTENTION,
@@ -49,10 +49,6 @@ fn send_recv(sm: &SmSocket, opcode: u16, payload: &[u8]) -> Vec<u8> {
     });
     die_on_error(resp.result);
     resp.payload
-}
-
-fn read_u32(buf: &[u8], off: usize) -> u32 {
-    u32::from_le_bytes(buf[off..off + 4].try_into().unwrap())
 }
 
 /// Rails reported by the MBM (dst 10.0.0.1), in index order: board and
@@ -138,7 +134,7 @@ fn cmd_voltages(sm: &SmSocket, pmus_ip: &str, dst: Option<&str>) {
     // caller addressed one explicitly, else whichever micro the socket is
     // connected to (pmus_ip).
     let names = voltage_names(dst.unwrap_or(pmus_ip));
-    let count = (read_u32(&p, 0) as usize).min(names.len());
+    let count = (rd_u32(&p, 0) as usize).min(names.len());
     // Entry: [idx:u16 status:i16][value][nominal][warn_hi][warn_lo]
     //        [fail_hi][fail_lo], millivolts, signed. Written by
     // envmon_voltages() in the MBM and copied out verbatim by
@@ -150,9 +146,9 @@ fn cmd_voltages(sm: &SmSocket, pmus_ip: &str, dst: Option<&str>) {
     for i in 0..count {
         let off = 4 + i * 28;
         if off + 28 > p.len() { break; }
-        let idx = u16::from_le_bytes(p[off..off + 2].try_into().unwrap());
-        let status = i16::from_le_bytes(p[off + 2..off + 4].try_into().unwrap());
-        let v: [i32; 6] = std::array::from_fn(|j| read_u32(&p, off + 4 + j * 4) as i32);
+        let idx = rd_u16(&p, off);
+        let status = rd_i16(&p, off + 2);
+        let v: [i32; 6] = std::array::from_fn(|j| rd_u32(&p, off + 4 + j * 4) as i32);
         let (value, nominal, warn_hi, warn_lo, fail_hi, fail_lo) =
             (v[0], v[1], v[2], v[3], v[4], v[5]);
         let name = names.get(idx as usize).copied().unwrap_or("-");
@@ -166,7 +162,7 @@ fn cmd_temps(sm: &SmSocket, pmus_ip: &str, dst: Option<&str>) {
     let p = send_recv_to(sm, OPCODE_GET_TEMPERATURE, dst);
     if p.len() < 4 { eprintln!("short response"); std::process::exit(1); }
     let target = dst.unwrap_or(pmus_ip);
-    let count = read_u32(&p, 0) as usize;
+    let count = rd_u32(&p, 0) as usize;
     // entry: [idx:u16 status:i16][value:u32][f2:u32][f3:u32]
     println!("{:<4}  {:<6}  {:>6}  {:>6}  {:>10}  {:>10}",
         "idx", "sensor", "status", "value", "f2", "f3");
@@ -174,7 +170,7 @@ fn cmd_temps(sm: &SmSocket, pmus_ip: &str, dst: Option<&str>) {
     for i in 0..count {
         let off = 4 + i * 16;
         if off + 16 > p.len() { break; }
-        let w: [u32; 4] = std::array::from_fn(|j| read_u32(&p, off + j * 4));
+        let w: [u32; 4] = std::array::from_fn(|j| rd_u32(&p, off + j * 4));
         let idx = (w[0] & 0xffff) as u16;
         let status = ((w[0] >> 16) & 0xffff) as i16;
         let name = temp_name(target, idx);
@@ -186,7 +182,7 @@ fn cmd_temps(sm: &SmSocket, pmus_ip: &str, dst: Option<&str>) {
 fn cmd_fans(sm: &SmSocket) {
     let p = send_recv(sm, OPCODE_GET_FAN_RPM, &[]);
     if p.len() < 4 { eprintln!("short response"); std::process::exit(1); }
-    let count = read_u32(&p, 0) as usize;
+    let count = rd_u32(&p, 0) as usize;
     // entry: [idx][rpm][warn][fail]
     println!("{:<12}  {:>6}  {:>5}  {:>5}",
         "fan", "rpm", "warn", "fail");
@@ -194,7 +190,7 @@ fn cmd_fans(sm: &SmSocket) {
     for i in 0..count {
         let off = 4 + i * 16;
         if off + 16 > p.len() { break; }
-        let w: [u32; 4] = std::array::from_fn(|j| read_u32(&p, off + j * 4));
+        let w: [u32; 4] = std::array::from_fn(|j| rd_u32(&p, off + j * 4));
         let name = FAN_NAMES.get(i).copied().unwrap_or("?");
         println!("{:<12}  {:>6}  {:>5}  {:>5}",
             name, w[1], w[2], w[3]);
@@ -224,13 +220,13 @@ fn cmd_switch(sm: &SmSocket) {
 fn cmd_psstate(sm: &SmSocket) {
     let p = send_recv(sm, OPCODE_GET_PS_STATE, &[]);
     if p.len() < 4 { eprintln!("short response"); std::process::exit(1); }
-    let count = read_u32(&p, 0) as usize;
+    let count = rd_u32(&p, 0) as usize;
     println!("{:<4}  {:>10}  {:>10}  {:>10}  {:>10}", "idx", "f0", "f1", "f2", "f3");
     println!("{}", "-".repeat(52));
     for i in 0..count {
         let off = 4 + i * 16;
         if off + 16 > p.len() { break; }
-        let w: [u32; 4] = std::array::from_fn(|j| read_u32(&p, off + j * 4));
+        let w: [u32; 4] = std::array::from_fn(|j| rd_u32(&p, off + j * 4));
         println!("{:<4}  {:>10}  {:>10}  {:>10}  {:>10}", i, w[0], w[1], w[2], w[3]);
     }
 }
@@ -258,13 +254,13 @@ fn cmd_ocp(sm: &SmSocket, text: &str) {
 fn cmd_intrusion(sm: &SmSocket) {
     let p = send_recv(sm, OPCODE_GET_INTRUSION, &[]);
     if p.len() < 4 { eprintln!("short response"); std::process::exit(1); }
-    let count = read_u32(&p, 0) as usize;
+    let count = rd_u32(&p, 0) as usize;
     println!("{:<4}  {:>10}", "idx", "state");
     println!("{}", "-".repeat(18));
     for i in 0..count {
         let off = 4 + i * 4;
         if off + 4 > p.len() { break; }
-        let state = read_u32(&p, off);
+        let state = rd_u32(&p, off);
         println!("{:<4}  0x{state:08x}", i);
     }
 }
@@ -272,13 +268,13 @@ fn cmd_intrusion(sm: &SmSocket) {
 fn cmd_pstray(sm: &SmSocket) {
     let p = send_recv(sm, OPCODE_GET_PS_TRAY, &[]);
     if p.len() < 4 { eprintln!("short response"); std::process::exit(1); }
-    let count = read_u32(&p, 0) as usize;
+    let count = rd_u32(&p, 0) as usize;
     println!("{:<4}  {:>10}  {:>10}  {:>10}", "idx", "f0", "f1", "f2");
     println!("{}", "-".repeat(40));
     for i in 0..count {
         let off = 4 + i * 12;
         if off + 12 > p.len() { break; }
-        let w: [u32; 3] = std::array::from_fn(|j| read_u32(&p, off + j * 4));
+        let w: [u32; 3] = std::array::from_fn(|j| rd_u32(&p, off + j * 4));
         println!("{:<4}  {:>10}  {:>10}  {:>10}", i, w[0], w[1], w[2]);
     }
 }
