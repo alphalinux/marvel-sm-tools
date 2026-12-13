@@ -15,6 +15,8 @@
 //   <ev7_ip>   target EV7's mgmt-LAN IP (SM dst_ip; CMM resolves the EV7 from it)
 //   --count N  fire N times (default 1)
 //
+// Injecting changes state, so it needs --yes.
+//
 // Numeric args accept decimal or 0x-hex.
 
 use crate::common::{num as parse_num, Global, R};
@@ -54,6 +56,7 @@ pub fn run(g: &Global, args: &[String]) -> R<()> {
     let ev7_ip = ev7_ip.ok_or("missing <ev7_ip> (target EV7 mgmt IP)")?;
     let ev7 = parse_ipv4(&ev7_ip)?;
 
+    g.gate("sysevent");
     let sm = g.connect(3)?;
     eprintln!(
         "inject 0x680: via MBM {}  ->  EV7 {}  (module_type=0x{:02x} unit_id=0x{:02x} condition=0x{:02x} cabinet={} drawer={})",

@@ -17,7 +17,7 @@
 //   scandump --sd FILE
 //   scandump --sd-diff FILE_A FILE_B
 //   scandump --sd-decode FILE --map MAP.tsv
-//   scandump --scan-on CPU | --scan-off CPU   (0x0503, like ev7 halt)
+//   scandump --scan-on CPU | --scan-off CPU   (0x0503, like ev7 halt; needs --yes)
 //
 // dst_ip = --ev7-ip routes the SM packet through PMUS to the CMM owning that
 // drawer; --cpu selects which EV7 in the dump call.
@@ -140,6 +140,7 @@ pub fn run(g: &Global, args: &[String]) -> R<()> {
 
 /// Send SM opcode 0x0503 to scan-enable (halt-scan) or disable an EV7.
 fn scan_mode(g: &Global, ev7_ip: &str, cpu: u8, enable: bool) -> R<()> {
+    g.gate(if enable { "scandump --scan-on" } else { "scandump --scan-off" });
     let ev7 = parse_ipv4(ev7_ip)?;
     let sm = g.connect(10)?;
     let payload = ev7_scan_mode_payload(cpu, enable);

@@ -265,9 +265,12 @@ fn cmd_pstray(sm: &SmSocket) {
 pub fn run(g: &Global, args: &[String]) -> R<()> {
     let arg = |i: usize| args.get(i).map(String::as_str);
     let sub = arg(0).ok_or(USAGE)?;
-    // Check the arguments before touching the network.
+    // Check the arguments and --yes before touching the network.
     match sub {
-        "voltages" | "temps" | "fans" | "switch" | "psstate" | "attn" | "ocp" | "intrusion" | "pstray" => {}
+        "fans" if arg(1) == Some("set") => g.gate("env fans set"),
+        "attn" if arg(1) == Some("set") => g.gate("env attn set"),
+        "ocp" => g.gate("env ocp"),
+        "voltages" | "temps" | "fans" | "switch" | "psstate" | "attn" | "intrusion" | "pstray" => {}
         other => return Err(format!("unknown env command {other:?}; {USAGE}").into()),
     }
 

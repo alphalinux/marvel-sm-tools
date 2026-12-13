@@ -6,7 +6,7 @@
 // drain the MBM log (0xB06) afterwards.
 //
 // Usage:
-//   crashdump [--out DIR] [--raw-only] [--clear]
+//   crashdump [--out DIR] [--raw-only] [--clear]      (--clear needs --yes)
 //   crashdump --replay FILE [--out DIR] [--raw-only]   (offline, no network)
 //
 // --replay decodes a captured 0xB05 response payload from FILE without touching
@@ -55,6 +55,10 @@ pub fn run(g: &Global, args: &[String]) -> R<()> {
 
     if let Some(path) = replay {
         return run_replay(&path, &out_dir, raw_only);
+    }
+
+    if do_clear {
+        g.gate("crashdump --clear");
     }
 
     let sm = g.connect(5)?;

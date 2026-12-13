@@ -17,6 +17,9 @@ use marvel_sm::{
 
 pub fn run(g: &Global, args: &[String]) -> R<()> {
     let sub = args.first().map(|s| s.as_str());
+    if let Some(s @ ("set" | "setdelta" | "distribute")) = sub {
+        g.gate(&format!("rtc {s}"));
+    }
 
     let sm = g.connect(30)?;
     eprintln!("src: {}  udp_dst: {}", fmt_ip(sm.src_ip), fmt_ip(sm.dst_ip));

@@ -54,20 +54,20 @@ Environment:
   env voltages                       0x0901 voltage rails (--to 10.0.1.0 for the CMM's)
   env temps                          0x0902 temperature sensors
   env fans                           0x0903 fan RPMs
-  env fans set <idx> <speed>         0x0904 set a fan speed, 0=slow
+  env fans set <idx> <speed>         0x0904 set a fan speed, 0=slow (changes state)
   env switch                         0x0907 switch state (off, on, secure)
   env psstate                        0x0908 power supply state
   env attn <type> <idx>              0x0909 attention LED state
-  env attn set <type> <idx> <mask> <state>  0x0906 set attention LEDs
-  env ocp <text>                     0x0905 set the OCP display text
+  env attn set <type> <idx> <mask> <state>  0x0906 set attention LEDs (changes state)
+  env ocp <text>                     0x0905 set the OCP display text (changes state)
   env intrusion                      0x090D intrusion sensors
   env pstray                         0x090E power supply tray info
   vrm                                0x090F VRM status from the CMM (needs MBM patch 0006)
   rtc                                0x0D01 base time
-  rtc set <sec> <min> <hour> <day> <month> <year>  0x0D02
+  rtc set <sec> <min> <hour> <day> <month> <year>  0x0D02 (changes state)
   rtc delta <hp> <sp>                0x0D05 partition delta time
-  rtc setdelta <hp> <sp> <days> <hh> <mm> <ss>     0x0D04
-  rtc distribute                     0x0D03 redistribute the base time
+  rtc setdelta <hp> <sp> <days> <hh> <mm> <ss>     0x0D04 (changes state)
+  rtc distribute                     0x0D03 redistribute the base time (changes state)
   rtc uptime                         0x0D06 micro uptime
 
 Partitions (all change state except hpmem and partnum):
@@ -93,7 +93,7 @@ EV7 and crash analysis:
   ev7 halt <cpu> on|off              0x0503 scan-mode halt (changes state)
   crashdump [--out DIR] [--raw-only] [--clear]
                                      0x0B05 drain stored logout frames; --clear
-                                     empties the log
+                                     empties the log (changes state)
   crashdump --replay FILE [--out DIR] [--raw-only]  decode a capture offline
   memread [--ev7-ip IP] [--space mem|csr|io|rambus] [--elem 1|2|4|8]
           --addr ADDR --len LEN [--raw]            0x050E read EV7 memory or CSRs
@@ -103,7 +103,7 @@ EV7 and crash analysis:
          | --sd-decode FILE --map MAP.tsv          offline analysis
   sysevent <ev7_ip> [--module-type N] [--unit-id N] [--condition N]
            [--cabinet N] [--drawer N] [--count N]
-                                     0x0416 inject a 0x680 machine check
+                                     0x0416 inject a 0x680 machine check (changes state)
 
 Options:
   --mbm IP      PMUS to send through (default 10.253.0.1)
