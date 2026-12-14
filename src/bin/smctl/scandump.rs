@@ -45,10 +45,10 @@
 // logout halt_code 0x1000 vs 0x1001). The file may hold several CPUs back to
 // back (stride CNS_SIZE); --cpu N selects which slot.
 
-use crate::common::{num, Global, R};
+use crate::common::{Global, R, num};
 use marvel_sm::{
-    ev7_ip, ev7_scan_mode_payload, fmt_ip, is_timeout, CnsArea, ScanDump, ScanRingMap,
-    OPCODE_EV7_SCAN_MODE, OPCODE_SCAN_DUMP,
+    CnsArea, OPCODE_EV7_SCAN_MODE, OPCODE_SCAN_DUMP, ScanDump, ScanRingMap, ev7_ip,
+    ev7_scan_mode_payload, fmt_ip, is_timeout,
 };
 
 pub fn run(g: &Global, args: &[String]) -> R<()> {
@@ -119,9 +119,13 @@ pub fn run(g: &Global, args: &[String]) -> R<()> {
     let sm = g.connect(10)?;
     eprintln!(
         "scandump: cpu={cpu} count={} (0=default 4) tftp={tftp} name={name} via MBM {} -> EV7 {}",
-        count, fmt_ip(sm.dst_ip), fmt_ip(ev7),
+        count,
+        fmt_ip(sm.dst_ip),
+        fmt_ip(ev7),
     );
-    eprintln!("watch serial for: 'Scanning N blocks from cpu' ... 'starting tftp' ... 'Finished tftp put'");
+    eprintln!(
+        "watch serial for: 'Scanning N blocks from cpu' ... 'starting tftp' ... 'Finished tftp put'"
+    );
     eprintln!("expect file(s) {name}NNN.sd in the TFTP root");
 
     match sm.request_to(OPCODE_SCAN_DUMP, ev7, &payload) {
@@ -139,12 +143,20 @@ pub fn run(g: &Global, args: &[String]) -> R<()> {
 
 /// Send SM opcode 0x0503 to scan-enable (halt-scan) or disable an EV7.
 fn scan_mode(g: &Global, ev7: u32, cpu: u8, enable: bool) -> R<()> {
-    g.gate(if enable { "scandump --scan-on" } else { "scandump --scan-off" });
+    g.gate(if enable {
+        "scandump --scan-on"
+    } else {
+        "scandump --scan-off"
+    });
     let sm = g.connect(10)?;
     let payload = ev7_scan_mode_payload(cpu, enable);
     eprintln!(
         "scan-mode: cpu={cpu} {} via MBM {} -> EV7 {}",
-        if enable { "ENABLE (halt-scan)" } else { "DISABLE" },
+        if enable {
+            "ENABLE (halt-scan)"
+        } else {
+            "DISABLE"
+        },
         fmt_ip(sm.dst_ip),
         fmt_ip(ev7),
     );
@@ -174,7 +186,10 @@ fn decode_cns(path: &str, cpu: u8) -> Result<(), Box<dyn std::error::Error>> {
         )
     })?;
 
-    println!("CNS image {path}  CPU {cpu}  (offset 0x{off:x}, stride 0x{:x})", marvel_sm::CNS_SIZE);
+    println!(
+        "CNS image {path}  CPU {cpu}  (offset 0x{off:x}, stride 0x{:x})",
+        marvel_sm::CNS_SIZE
+    );
     println!("  flag       0x{:016x}", cns.flag);
     println!("  whami      0x{:016x}", cns.whami);
     println!(
@@ -192,7 +207,11 @@ fn decode_cns(path: &str, cpu: u8) -> Result<(), Box<dyn std::error::Error>> {
     println!(
         "  r22 (mchk summary) 0x{:016x}  -> logout halt_code {}",
         summ,
-        if (summ as i64) < 0 { "0x1001 (severe)" } else { "0x1000 (logged)" }
+        if (summ as i64) < 0 {
+            "0x1001 (severe)"
+        } else {
+            "0x1000 (logged)"
+        }
     );
     println!("  r21 (impure base)  0x{:016x}", cns.gpr[21]);
     println!("  GPRs:");
@@ -217,9 +236,18 @@ fn decode_cns(path: &str, cpu: u8) -> Result<(), Box<dyn std::error::Error>> {
 fn summarize_sd(path: &str) -> Result<(), Box<dyn std::error::Error>> {
     let text = std::fs::read_to_string(path)?;
     let dump = ScanDump::parse(&text)?;
-    println!("scan dump {path}: {} block(s), {} total bits", dump.blocks.len(), dump.total_bits());
+    println!(
+        "scan dump {path}: {} block(s), {} total bits",
+        dump.blocks.len(),
+        dump.total_bits()
+    );
     for b in &dump.blocks {
-        println!("  block 0x{:02x}: {} octets ({} bits)", b.index, b.data.len(), b.bit_count());
+        println!(
+            "  block 0x{:02x}: {} octets ({} bits)",
+            b.index,
+            b.data.len(),
+            b.bit_count()
+        );
     }
     eprintln!("note: bit->register mapping is not in CMM firmware; use --sd-diff to correlate.");
     Ok(())

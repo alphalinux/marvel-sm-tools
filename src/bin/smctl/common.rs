@@ -55,7 +55,10 @@ pub fn num<T: TryFrom<u64>>(s: &str) -> R<T> {
 }
 
 pub fn hex(b: &[u8]) -> String {
-    b.iter().map(|x| format!("{x:02x}")).collect::<Vec<_>>().join(" ")
+    b.iter()
+        .map(|x| format!("{x:02x}"))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Hex and ASCII dump, 16 bytes a line, offsets from zero.
@@ -69,9 +72,20 @@ pub fn dump_at(base: u64, b: &[u8]) {
     for (i, chunk) in b.chunks(16).enumerate() {
         let text: String = chunk
             .iter()
-            .map(|&c| if (0x20..0x7f).contains(&c) { c as char } else { '.' })
+            .map(|&c| {
+                if (0x20..0x7f).contains(&c) {
+                    c as char
+                } else {
+                    '.'
+                }
+            })
             .collect();
-        println!("{:0width$x}  {:<47}  {}", base + (i * 16) as u64, hex(chunk), text);
+        println!(
+            "{:0width$x}  {:<47}  {}",
+            base + (i * 16) as u64,
+            hex(chunk),
+            text
+        );
     }
 }
 

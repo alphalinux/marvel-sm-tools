@@ -21,8 +21,8 @@
 //
 // Numeric args accept decimal or 0x-hex.
 
-use crate::common::{num, Global, R};
-use marvel_sm::{fmt_ip, inject_sysevent, SysEvent};
+use crate::common::{Global, R, num};
+use marvel_sm::{SysEvent, fmt_ip, inject_sysevent};
 
 pub fn run(g: &Global, args: &[String]) -> R<()> {
     let mut args = args.iter().cloned();
@@ -40,8 +40,10 @@ pub fn run(g: &Global, args: &[String]) -> R<()> {
             "--drawer" => ev.drawer = num(&next()?)?,
             "--count" => count = num(&next()?)?,
             "-h" | "--help" => {
-                eprintln!("usage: smctl sysevent --to IP [--module-type N] \
-                           [--unit-id N] [--condition N] [--cabinet N] [--drawer N] [--count N]");
+                eprintln!(
+                    "usage: smctl sysevent --to IP [--module-type N] \
+                           [--unit-id N] [--condition N] [--cabinet N] [--drawer N] [--count N]"
+                );
                 return Ok(());
             }
             s => return Err(format!("unknown argument {s}").into()),
@@ -54,8 +56,13 @@ pub fn run(g: &Global, args: &[String]) -> R<()> {
     let sm = g.connect(3)?;
     eprintln!(
         "inject 0x680: via MBM {}  ->  EV7 {}  (module_type=0x{:02x} unit_id=0x{:02x} condition=0x{:02x} cabinet={} drawer={})",
-        fmt_ip(sm.dst_ip), fmt_ip(ev7),
-        ev.module_type, ev.unit_id, ev.condition, ev.cabinet, ev.drawer,
+        fmt_ip(sm.dst_ip),
+        fmt_ip(ev7),
+        ev.module_type,
+        ev.unit_id,
+        ev.condition,
+        ev.cabinet,
+        ev.drawer,
     );
     eprintln!("watch netconsole for: *System Event (Vector 0x680) reported on CPU N");
 
@@ -63,7 +70,9 @@ pub fn run(g: &Global, args: &[String]) -> R<()> {
         match inject_sysevent(&sm, ev7, &ev)? {
             Some(resp) => println!(
                 "[{i}] sent; CMM replied opcode=0x{:04x} result=0x{:04x} ({} payload bytes)",
-                resp.opcode, resp.result, resp.payload.len(),
+                resp.opcode,
+                resp.result,
+                resp.payload.len(),
             ),
             None => println!("[{i}] sent; no CMM ack (expected for fire-and-forget inject)"),
         }

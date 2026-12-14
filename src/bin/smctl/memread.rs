@@ -13,10 +13,10 @@
 // --to names the EV7 (default 10.0.1.1, CPU 0); the PMUS forwards the packet
 // to the CMM owning that drawer (same routing as scandump's 0x50a).
 
-use crate::common::{dump_at, num, Global, R};
+use crate::common::{Global, R, dump_at, num};
 use marvel_sm::{
-    ev7_ip, ev7_read_payload, fmt_ip, EV7_READ_MAX_BYTES, EV7_SPACE_CSR,
-    EV7_SPACE_IO, EV7_SPACE_MEM, EV7_SPACE_RAMBUS, OPCODE_EV7_READ,
+    EV7_READ_MAX_BYTES, EV7_SPACE_CSR, EV7_SPACE_IO, EV7_SPACE_MEM, EV7_SPACE_RAMBUS,
+    OPCODE_EV7_READ, ev7_ip, ev7_read_payload, fmt_ip,
 };
 
 pub fn run(g: &Global, args: &[String]) -> R<()> {

@@ -18,21 +18,31 @@
 // The SM destination is the CMM (10.0.1.0) unless --to names another.
 
 use crate::common::{Global, R};
-use marvel_sm::{fmt_ip, rd_u16, OPCODE_GET_VRM_STATUS, CMM_NODE_IP};
+use marvel_sm::{CMM_NODE_IP, OPCODE_GET_VRM_STATUS, fmt_ip, rd_u16};
 
 pub fn run(g: &Global, args: &[String]) -> R<()> {
     if let Some(a) = args.first() {
-        return Err(format!("vrm takes no arguments, got {a:?}; use --to for the destination").into());
+        return Err(
+            format!("vrm takes no arguments, got {a:?}; use --to for the destination").into(),
+        );
     }
     let dst_ip = g.to.unwrap_or(CMM_NODE_IP);
 
     let sm = g.connect(10)?;
-    eprintln!("src: {}  udp_dst: {}  pkt_dst: {}  opcode: 0x{OPCODE_GET_VRM_STATUS:04x}",
-        fmt_ip(sm.src_ip), fmt_ip(sm.dst_ip), fmt_ip(dst_ip));
+    eprintln!(
+        "src: {}  udp_dst: {}  pkt_dst: {}  opcode: 0x{OPCODE_GET_VRM_STATUS:04x}",
+        fmt_ip(sm.src_ip),
+        fmt_ip(sm.dst_ip),
+        fmt_ip(dst_ip)
+    );
 
     let resp = sm.request_to(OPCODE_GET_VRM_STATUS, dst_ip, &[])?;
-    eprintln!("response: opcode=0x{:04x} result=0x{:04x} payload={} bytes",
-        resp.opcode, resp.result, resp.payload.len());
+    eprintln!(
+        "response: opcode=0x{:04x} result=0x{:04x} payload={} bytes",
+        resp.opcode,
+        resp.result,
+        resp.payload.len()
+    );
     if resp.result != 0 {
         eprintln!("error status: 0x{:04x}", resp.result);
         std::process::exit(1);
@@ -47,11 +57,27 @@ pub fn run(g: &Global, args: &[String]) -> R<()> {
     let w = |i: usize| rd_u16(p, i);
     let (presence, power, faults) = (w(0), w(2), w(6));
 
-    let slots: Vec<String> = (0..12).filter(|b| presence >> b & 1 != 0).map(|b| b.to_string()).collect();
-    println!("EV7 present:  0x{presence:04x}  slots [{}]{}", slots.join(" "),
-        if presence & 0x1000 != 0 { "  +extra" } else { "" });
+    let slots: Vec<String> = (0..12)
+        .filter(|b| presence >> b & 1 != 0)
+        .map(|b| b.to_string())
+        .collect();
+    println!(
+        "EV7 present:  0x{presence:04x}  slots [{}]{}",
+        slots.join(" "),
+        if presence & 0x1000 != 0 {
+            "  +extra"
+        } else {
+            ""
+        }
+    );
     println!("DUO power:    {}", if power != 0 { "on" } else { "off" });
-    let bad: Vec<String> = (0..13).filter(|b| faults >> b & 1 == 0).map(|b| b.to_string()).collect();
-    println!("VRM ok mask:  0x{faults:04x}  faulted slots [{}]", bad.join(" "));
+    let bad: Vec<String> = (0..13)
+        .filter(|b| faults >> b & 1 == 0)
+        .map(|b| b.to_string())
+        .collect();
+    println!(
+        "VRM ok mask:  0x{faults:04x}  faulted slots [{}]",
+        bad.join(" ")
+    );
     Ok(())
 }

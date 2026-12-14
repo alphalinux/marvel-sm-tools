@@ -12,9 +12,10 @@
 //
 // year is the raw firmware byte; the display assumes a 2000 epoch.
 
-use crate::common::{hex, Global, R};
+use crate::common::{Global, R, hex};
 use marvel_sm::{
-    distribute_base_time, fmt_ip, get_base_time, get_micro_uptime, get_part_delta_time, set_base_time, set_part_delta_time, BaseTime, PartDelta,
+    BaseTime, PartDelta, distribute_base_time, fmt_ip, get_base_time, get_micro_uptime,
+    get_part_delta_time, set_base_time, set_part_delta_time,
 };
 
 pub fn run(g: &Global, args: &[String]) -> R<()> {
@@ -42,17 +43,34 @@ pub fn run(g: &Global, args: &[String]) -> R<()> {
                 month: f(5)?,
                 year: f(6)?,
             };
-            eprintln!("SET BASE TIME (0x0d02): {bt}  payload={}", hex(&bt.to_payload()));
+            eprintln!(
+                "SET BASE TIME (0x0d02): {bt}  payload={}",
+                hex(&bt.to_payload())
+            );
             let resp = set_base_time(&sm, &bt)?;
-            eprintln!("response: result=0x{:04x}  payload={}", resp.result, hex(&resp.payload));
+            eprintln!(
+                "response: result=0x{:04x}  payload={}",
+                resp.result,
+                hex(&resp.payload)
+            );
             println!("ok");
         }
         Some("delta") => {
-            let hp: u8 = args.get(1).ok_or("usage: smctl rtc delta <hp> <sp>")?.parse()?;
-            let sp: u8 = args.get(2).ok_or("usage: smctl rtc delta <hp> <sp>")?.parse()?;
+            let hp: u8 = args
+                .get(1)
+                .ok_or("usage: smctl rtc delta <hp> <sp>")?
+                .parse()?;
+            let sp: u8 = args
+                .get(2)
+                .ok_or("usage: smctl rtc delta <hp> <sp>")?
+                .parse()?;
             eprintln!("GET PARTITION DELTA TIME (0x0d05): hp={hp} sp={sp}");
             let (delta, resp) = get_part_delta_time(&sm, hp, sp)?;
-            eprintln!("response: result=0x{:04x}  payload={}", resp.result, hex(&resp.payload));
+            eprintln!(
+                "response: result=0x{:04x}  payload={}",
+                resp.result,
+                hex(&resp.payload)
+            );
             println!("delta: {delta}  ({} s)", delta.total_seconds());
         }
         Some("setdelta") => {
@@ -67,7 +85,11 @@ pub fn run(g: &Global, args: &[String]) -> R<()> {
             };
             eprintln!("SET PARTITION DELTA TIME (0x0d04): hp={hp} sp={sp} delta={delta}");
             let resp = set_part_delta_time(&sm, hp, sp, &delta)?;
-            eprintln!("response: result=0x{:04x}  payload={}", resp.result, hex(&resp.payload));
+            eprintln!(
+                "response: result=0x{:04x}  payload={}",
+                resp.result,
+                hex(&resp.payload)
+            );
             let (now, _) = get_part_delta_time(&sm, hp, sp)?;
             println!("delta now: {now}");
         }
@@ -75,7 +97,11 @@ pub fn run(g: &Global, args: &[String]) -> R<()> {
             let (bt, _) = get_base_time(&sm)?;
             eprintln!("DISTRIBUTE BASE TIME CHANGE (0x0d03): {bt}");
             let resp = distribute_base_time(&sm, &bt)?;
-            eprintln!("response: result=0x{:04x}  payload={}", resp.result, hex(&resp.payload));
+            eprintln!(
+                "response: result=0x{:04x}  payload={}",
+                resp.result,
+                hex(&resp.payload)
+            );
             if resp.result != 0 {
                 return Err(format!("0x0D03 rejected: status 0x{:04x}", resp.result).into());
             }
@@ -84,18 +110,29 @@ pub fn run(g: &Global, args: &[String]) -> R<()> {
         Some("uptime") => {
             eprintln!("GET MICRO UPTIME (0x0d06)");
             let (uptime, resp) = get_micro_uptime(&sm)?;
-            eprintln!("response: result=0x{:04x}  payload={}", resp.result, hex(&resp.payload));
+            eprintln!(
+                "response: result=0x{:04x}  payload={}",
+                resp.result,
+                hex(&resp.payload)
+            );
             let (d, r) = (uptime / 86400, uptime % 86400);
             let (h, r) = (r / 3600, r % 3600);
             println!("uptime: {uptime} s  ({d}d {h}h {}m {}s)", r / 60, r % 60);
         }
         Some(other) => {
-            return Err(format!("unknown subcommand {other:?}; use get/set/delta/setdelta/distribute/uptime").into());
+            return Err(format!(
+                "unknown subcommand {other:?}; use get/set/delta/setdelta/distribute/uptime"
+            )
+            .into());
         }
         None => {
             eprintln!("GET BASE TIME (0x0d01)");
             let (bt, resp) = get_base_time(&sm)?;
-            eprintln!("response: result=0x{:04x}  payload={}", resp.result, hex(&resp.payload));
+            eprintln!(
+                "response: result=0x{:04x}  payload={}",
+                resp.result,
+                hex(&resp.payload)
+            );
             println!("base time: {bt}");
         }
     }

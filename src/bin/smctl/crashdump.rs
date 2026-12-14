@@ -18,9 +18,7 @@
 // Defaults: out=./crashdump, decode on. The MBM is the one --mbm names.
 
 use crate::common::{Global, R};
-use marvel_sm::{
-    clear_cdl, fmt_ip, get_next_logout, LogoutCursor, LogoutFrame, LogoutResult,
-};
+use marvel_sm::{LogoutCursor, LogoutFrame, LogoutResult, clear_cdl, fmt_ip, get_next_logout};
 use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
@@ -35,9 +33,7 @@ pub fn run(g: &Global, args: &[String]) -> R<()> {
     while let Some(a) = args.next() {
         match a.as_str() {
             "--out" => {
-                out_dir = PathBuf::from(
-                    args.next().ok_or("--out requires a directory argument")?,
-                );
+                out_dir = PathBuf::from(args.next().ok_or("--out requires a directory argument")?);
             }
             "--replay" => {
                 replay = Some(PathBuf::from(
@@ -134,7 +130,11 @@ fn run_replay(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let bytes = fs::read(path)?;
     let raw = load_payload(&bytes);
-    eprintln!("replay: {} -> {} payload byte(s)", path.display(), raw.len());
+    eprintln!(
+        "replay: {} -> {} payload byte(s)",
+        path.display(),
+        raw.len()
+    );
 
     let decoded = LogoutFrame::parse(&raw);
     let summary = summarize(0, decoded.as_ref());
@@ -158,7 +158,9 @@ fn run_replay(
 /// printable ASCII it is treated as a hexdump (offset prefixes and any
 /// non-hex-pair tokens are dropped); otherwise it is used verbatim.
 fn load_payload(bytes: &[u8]) -> Vec<u8> {
-    let looks_textual = bytes.iter().all(|&b| b == b'\n' || b == b'\r' || b == b'\t' || (0x20..=0x7e).contains(&b));
+    let looks_textual = bytes
+        .iter()
+        .all(|&b| b == b'\n' || b == b'\r' || b == b'\t' || (0x20..=0x7e).contains(&b));
     if !looks_textual {
         return bytes.to_vec();
     }
@@ -220,22 +222,45 @@ fn write_decode(
             write_hex(w, raw)?;
         }
         Some(f) => {
-            writeln!(w, "  frame_off    = 0x{:x} (within response payload)", f.frame_off)?;
+            writeln!(
+                w,
+                "  frame_off    = 0x{:x} (within response payload)",
+                f.frame_off
+            )?;
             writeln!(w, "  WHAMI        = 0x{:016x}", f.whami)?;
             writeln!(w, "  RBOX_WHOAMI  = 0x{:016x}", f.rbox_whoami)?;
             writeln!(w, "  RBOX_INT     = 0x{:016x}", f.rbox_int)?;
             writeln!(w, "  EXC_ADDR     = 0x{:016x}", f.exc_addr)?;
             writeln!(w, "  TIMESTAMP    = 0x{:016x}", f.timestamp)?;
-            writeln!(w, "  HALT_CODE    = 0x{:x} ({})", f.halt_code, f.halt_code_name())?;
+            writeln!(
+                w,
+                "  HALT_CODE    = 0x{:x} ({})",
+                f.halt_code,
+                f.halt_code_name()
+            )?;
             if f.subpkt_off_in_range {
-                writeln!(w, "  subpackets   = {} (list @ frame+0x{:x})", f.subpkt_count, f.subpkt_off)?;
+                writeln!(
+                    w,
+                    "  subpackets   = {} (list @ frame+0x{:x})",
+                    f.subpkt_count, f.subpkt_off
+                )?;
                 for sp in &f.subpackets {
-                    writeln!(w, "    - {} len=0x{:x} rev={} @ frame+0x{:x}",
-                        subpkt_name(sp.kind), sp.length, sp.revision, sp.offset)?;
+                    writeln!(
+                        w,
+                        "    - {} len=0x{:x} rev={} @ frame+0x{:x}",
+                        subpkt_name(sp.kind),
+                        sp.length,
+                        sp.revision,
+                        sp.offset
+                    )?;
                 }
             } else {
-                writeln!(w, "  subpackets   = none (list offset 0x{:x} out of range; \
-                    expected for a double-error abort)", f.subpkt_off)?;
+                writeln!(
+                    w,
+                    "  subpackets   = none (list offset 0x{:x} out of range; \
+                    expected for a double-error abort)",
+                    f.subpkt_off
+                )?;
             }
         }
     }
@@ -263,12 +288,15 @@ fn write_hex(w: &mut impl Write, b: &[u8]) -> Result<(), Box<dyn std::error::Err
 #[cfg(test)]
 mod tests {
     use super::load_payload;
-    use marvel_sm::{LogoutFrame, HALT_CODE_MCHK_SEVERE, LOGOUT_FRAME_TYPE_EV7};
+    use marvel_sm::{HALT_CODE_MCHK_SEVERE, LOGOUT_FRAME_TYPE_EV7, LogoutFrame};
 
     #[test]
     fn skips_comments_and_offset_labels() {
         let dump = b"# comment line\n0000: de ad be ef\n0004: 01 02 03 04\n";
-        assert_eq!(load_payload(dump), vec![0xde, 0xad, 0xbe, 0xef, 0x01, 0x02, 0x03, 0x04]);
+        assert_eq!(
+            load_payload(dump),
+            vec![0xde, 0xad, 0xbe, 0xef, 0x01, 0x02, 0x03, 0x04]
+        );
     }
 
     #[test]
@@ -287,7 +315,9 @@ mod tests {
     #[test]
     fn decodes_sample_fixture() {
         // The synthetic 0xB05 reply --replay would read from a hexdump file.
-        let payload = load_payload(include_bytes!("../../../tests/fixtures/logout_b05_sample.hex"));
+        let payload = load_payload(include_bytes!(
+            "../../../tests/fixtures/logout_b05_sample.hex"
+        ));
         assert_eq!(payload.len(), 0x60);
         let f = LogoutFrame::parse(&payload).expect("frame should be located");
         assert_eq!(f.frame_off, 0);

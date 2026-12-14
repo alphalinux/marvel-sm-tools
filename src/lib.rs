@@ -112,16 +112,29 @@ impl SmSocket {
         };
         let dst_ip = parse_ipv4(target_ip)?;
 
-        Ok(Self { socket, src_ip, dst_ip })
+        Ok(Self {
+            socket,
+            src_ip,
+            dst_ip,
+        })
     }
 
-    pub fn send_request(&self, opcode: u16, payload: &[u8]) -> Result<(), Box<dyn std::error::Error>> {
+    pub fn send_request(
+        &self,
+        opcode: u16,
+        payload: &[u8],
+    ) -> Result<(), Box<dyn std::error::Error>> {
         self.send_request_to(opcode, self.dst_ip, payload)
     }
 
     /// Send to PMUS socket but with a different dst_ip in the SM header,
     /// so PMUS forwards to the intended target (e.g. CMM).
-    pub fn send_request_to(&self, opcode: u16, pkt_dst_ip: u32, payload: &[u8]) -> Result<(), Box<dyn std::error::Error>> {
+    pub fn send_request_to(
+        &self,
+        opcode: u16,
+        pkt_dst_ip: u32,
+        payload: &[u8],
+    ) -> Result<(), Box<dyn std::error::Error>> {
         let mut body = payload.to_vec();
         if body.len() < MIN_BODY {
             body.resize(MIN_BODY, 0);
@@ -138,14 +151,23 @@ impl SmSocket {
     }
 
     /// Send a request to the socket's own destination and return its reply.
-    pub fn request(&self, opcode: u16, payload: &[u8]) -> Result<SmPacket, Box<dyn std::error::Error>> {
+    pub fn request(
+        &self,
+        opcode: u16,
+        payload: &[u8],
+    ) -> Result<SmPacket, Box<dyn std::error::Error>> {
         self.request_to(opcode, self.dst_ip, payload)
     }
 
     /// Send a request with `pkt_dst_ip` in the header and return its reply.
     /// Replies can arrive seconds late, and a late reply lands in whichever
     /// process holds port 711 next, so replies to other opcodes are skipped.
-    pub fn request_to(&self, opcode: u16, pkt_dst_ip: u32, payload: &[u8]) -> Result<SmPacket, Box<dyn std::error::Error>> {
+    pub fn request_to(
+        &self,
+        opcode: u16,
+        pkt_dst_ip: u32,
+        payload: &[u8],
+    ) -> Result<SmPacket, Box<dyn std::error::Error>> {
         self.send_request_to(opcode, pkt_dst_ip, payload)?;
         loop {
             let resp = self.recv()?;
@@ -158,8 +180,12 @@ impl SmSocket {
 
 /// True when `e` is a socket read timeout: no reply arrived in time.
 pub fn is_timeout(e: &(dyn std::error::Error + 'static)) -> bool {
-    e.downcast_ref::<std::io::Error>()
-        .is_some_and(|e| matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut))
+    e.downcast_ref::<std::io::Error>().is_some_and(|e| {
+        matches!(
+            e.kind(),
+            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+        )
+    })
 }
 
 #[derive(Debug)]
@@ -373,18 +399,18 @@ pub struct Subpacket {
 /// +0x04; those belong to an outer error-log wrapper, so they are not exposed.
 #[derive(Debug)]
 pub struct LogoutFrame {
-    pub raw: Vec<u8>,        // full response payload, never discarded
-    pub frame_off: usize,    // located start of the frame within `raw`
-    pub subpkt_off: u32,     // frame +0x10 (subpacket-list offset, frame-relative)
-    pub frame_type: u16,     // frame +0x1a (0x000e for EV7)
-    pub version: u16,        // frame +0x1c
-    pub subpkt_count: u32,   // frame +0x24 (advisory; degenerate/stale frames leave it stale)
-    pub whami: u64,          // frame +0x28
-    pub rbox_whoami: u64,    // frame +0x30
-    pub rbox_int: u64,       // frame +0x38
-    pub exc_addr: u64,       // frame +0x40 (kernel PC at halt)
-    pub timestamp: u64,      // frame +0x48
-    pub halt_code: u64,      // frame +0x50
+    pub raw: Vec<u8>,              // full response payload, never discarded
+    pub frame_off: usize,          // located start of the frame within `raw`
+    pub subpkt_off: u32,           // frame +0x10 (subpacket-list offset, frame-relative)
+    pub frame_type: u16,           // frame +0x1a (0x000e for EV7)
+    pub version: u16,              // frame +0x1c
+    pub subpkt_count: u32,         // frame +0x24 (advisory; degenerate/stale frames leave it stale)
+    pub whami: u64,                // frame +0x28
+    pub rbox_whoami: u64,          // frame +0x30
+    pub rbox_int: u64,             // frame +0x38
+    pub exc_addr: u64,             // frame +0x40 (kernel PC at halt)
+    pub timestamp: u64,            // frame +0x48
+    pub halt_code: u64,            // frame +0x50
     pub subpkt_off_in_range: bool, // false => degenerate frame (e.g. double-error)
     pub subpackets: Vec<Subpacket>,
 }
@@ -393,7 +419,9 @@ pub struct LogoutFrame {
 // endian except IPv4 addresses. They panic past the end of `b`, so check the
 // length first.
 pub(crate) fn field<const N: usize>(b: &[u8], off: usize) -> [u8; N] {
-    *b[off..].first_chunk().expect("field past the end of the buffer")
+    *b[off..]
+        .first_chunk()
+        .expect("field past the end of the buffer")
 }
 pub fn rd_u16(b: &[u8], off: usize) -> u16 {
     u16::from_le_bytes(field(b, off))
@@ -442,8 +470,7 @@ impl LogoutFrame {
         // A degenerate or stale frame can leave the list offset out of range, so
         // first check it lands inside the payload.
         let list_start = f.checked_add(subpkt_off as usize);
-        let subpkt_off_in_range =
-            list_start.map(|p| p + 8 <= b.len()).unwrap_or(false);
+        let subpkt_off_in_range = list_start.map(|p| p + 8 <= b.len()).unwrap_or(false);
 
         let mut subpackets = Vec::new();
         if subpkt_off_in_range {
@@ -458,7 +485,12 @@ impl LogoutFrame {
                 if kind == 0 {
                     break; // firmware terminator
                 }
-                subpackets.push(Subpacket { length, kind, revision, offset: p - f });
+                subpackets.push(Subpacket {
+                    length,
+                    kind,
+                    revision,
+                    offset: p - f,
+                });
                 if length == 0 {
                     break; // avoid infinite loop on a bad length
                 }
@@ -695,15 +727,14 @@ impl ScanDump {
             };
             let mut toks = rest.split_whitespace();
             let index = match toks.next() {
-                Some(t) => u8::from_str_radix(t, 16)
-                    .map_err(|_| format!("bad block index {t:?}"))?,
+                Some(t) => {
+                    u8::from_str_radix(t, 16).map_err(|_| format!("bad block index {t:?}"))?
+                }
                 None => continue,
             };
             let mut data = Vec::with_capacity(SCAN_BLOCK_BYTES);
             for t in toks {
-                data.push(
-                    u8::from_str_radix(t, 16).map_err(|_| format!("bad octet {t:?}"))?,
-                );
+                data.push(u8::from_str_radix(t, 16).map_err(|_| format!("bad octet {t:?}"))?);
             }
             blocks.push(ScanBlock { index, data });
         }
@@ -773,11 +804,20 @@ impl ScanRingMap {
             if f.len() != 4 {
                 return Err(format!("line {}: expected 4 tab-separated fields", n + 1));
             }
-            let reg_bit = f[1].parse::<u32>().map_err(|_| format!("line {}: bad reg_bit", n + 1))?;
+            let reg_bit = f[1]
+                .parse::<u32>()
+                .map_err(|_| format!("line {}: bad reg_bit", n + 1))?;
             let block = u8::from_str_radix(f[2].trim_start_matches("0x"), 16)
                 .map_err(|_| format!("line {}: bad block", n + 1))?;
-            let bit = f[3].parse::<usize>().map_err(|_| format!("line {}: bad bit", n + 1))?;
-            entries.push(ScanRingEntry { label: f[0].to_string(), reg_bit, block, bit });
+            let bit = f[3]
+                .parse::<usize>()
+                .map_err(|_| format!("line {}: bad bit", n + 1))?;
+            entries.push(ScanRingEntry {
+                label: f[0].to_string(),
+                reg_bit,
+                block,
+                bit,
+            });
         }
         if entries.is_empty() {
             return Err("no map entries".into());
@@ -814,7 +854,11 @@ impl ScanRingMap {
 /// Outcome of a single 0xB05 request.
 pub enum LogoutResult {
     /// A frame (decoded if possible) plus the cursor to use for the next call.
-    Frame { raw: Vec<u8>, decoded: Option<LogoutFrame>, next: LogoutCursor },
+    Frame {
+        raw: Vec<u8>,
+        decoded: Option<LogoutFrame>,
+        next: LogoutCursor,
+    },
     /// Firmware reported no more frames (exhaustion sentinel).
     Done,
 }
@@ -847,7 +891,11 @@ pub fn get_next_logout(
     let n = resp.payload.len().min(12);
     next.bytes[..n].copy_from_slice(&resp.payload[..n]);
 
-    Ok(LogoutResult::Frame { raw: resp.payload, decoded, next })
+    Ok(LogoutResult::Frame {
+        raw: resp.payload,
+        decoded,
+        next,
+    })
 }
 
 /// Acknowledge / clear the stored CDL log (opcode 0xB06). Call only after a
@@ -883,7 +931,13 @@ pub struct SysEvent {
 impl Default for SysEvent {
     fn default() -> Self {
         // 0xDB = recognizable "debug" tag in module_type/condition.
-        Self { cabinet: 0, drawer: 0, module_type: 0xDB, unit_id: 0, condition: 0xDB }
+        Self {
+            cabinet: 0,
+            drawer: 0,
+            module_type: 0xDB,
+            unit_id: 0,
+            condition: 0xDB,
+        }
     }
 }
 
@@ -1036,10 +1090,7 @@ pub fn get_base_time(sm: &SmSocket) -> Result<(BaseTime, SmPacket), Box<dyn std:
 
 /// SET BASE TIME (0x0D02). Sends the 6 date bytes; returns the response packet
 /// (action result in `resp.result`, 0 = success).
-pub fn set_base_time(
-    sm: &SmSocket,
-    bt: &BaseTime,
-) -> Result<SmPacket, Box<dyn std::error::Error>> {
+pub fn set_base_time(sm: &SmSocket, bt: &BaseTime) -> Result<SmPacket, Box<dyn std::error::Error>> {
     let resp = sm.request(OPCODE_SET_BASE_TIME, &bt.to_payload())?;
     if resp.result != 0 {
         return Err(format!("SET BASE TIME error: 0x{:04x}", resp.result).into());
@@ -1077,7 +1128,14 @@ impl PartDelta {
 
     pub fn to_bytes(&self) -> [u8; 6] {
         let d = self.days.to_le_bytes();
-        [self.seconds as u8, self.minutes as u8, self.hours as u8, 0, d[0], d[1]]
+        [
+            self.seconds as u8,
+            self.minutes as u8,
+            self.hours as u8,
+            0,
+            d[0],
+            d[1],
+        ]
     }
 
     /// Total offset in seconds.
@@ -1091,7 +1149,11 @@ impl PartDelta {
 
 impl std::fmt::Display for PartDelta {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{:+} {:+03}:{:+03}:{:+03}", self.days, self.hours, self.minutes, self.seconds)
+        write!(
+            f,
+            "{:+} {:+03}:{:+03}:{:+03}",
+            self.days, self.hours, self.minutes, self.seconds
+        )
     }
 }
 
@@ -1109,7 +1171,8 @@ pub fn get_part_delta_time(
     if resp.result != 0 {
         return Err(format!("GET PARTITION DELTA TIME error: 0x{:04x}", resp.result).into());
     }
-    let delta = PartDelta::parse(&resp.payload).ok_or("GET PARTITION DELTA TIME payload too short")?;
+    let delta =
+        PartDelta::parse(&resp.payload).ok_or("GET PARTITION DELTA TIME payload too short")?;
     Ok((delta, resp))
 }
 
@@ -1326,9 +1389,17 @@ mod tests {
     #[test]
     fn partition_payload_sizes_match_documented_requests() {
         // Request size (header 16 + body) per sm-protocol.md.
-        assert_eq!(16 + create_partition_payload(1, 2, "HP", 3, 0x0102).unwrap().len(), 0x2c);
+        assert_eq!(
+            16 + create_partition_payload(1, 2, "HP", 3, 0x0102)
+                .unwrap()
+                .len(),
+            0x2c
+        );
         assert_eq!(16 + set_partition_attrs_payload(0, 0, 1).len(), 0x18);
-        assert_eq!(16 + move_ev7s_payload(0, 0, &[(0, 0), (0, 1)]).len(), 22 + 2 * 2);
+        assert_eq!(
+            16 + move_ev7s_payload(0, 0, &[(0, 0), (0, 1)]).len(),
+            22 + 2 * 2
+        );
         assert_eq!(16 + save_partition_payload(0).len(), 0x14);
         assert_eq!(16 + destroy_partition_payload(0, 0).len(), 0x14);
         assert_eq!(16 + power_component_payload(1, true).len(), 0x14);
@@ -1357,7 +1428,15 @@ mod tests {
     fn part_delta_decodes_live_response() {
         // Captured 0x0D05 response matching the console's "+7725 -01:-49:-19".
         let d = PartDelta::parse(&[0xed, 0xcf, 0xff, 0xec, 0x2d, 0x1e, 0, 0]).unwrap();
-        assert_eq!(d, PartDelta { days: 7725, hours: -1, minutes: -49, seconds: -19 });
+        assert_eq!(
+            d,
+            PartDelta {
+                days: 7725,
+                hours: -1,
+                minutes: -49,
+                seconds: -19
+            }
+        );
         assert_eq!(d.total_seconds(), 7725 * 86400 - 3600 - 49 * 60 - 19);
         assert_eq!(d.to_bytes(), [0xed, 0xcf, 0xff, 0, 0x2d, 0x1e]);
         assert!(PartDelta::parse(&[0; 5]).is_none());
@@ -1374,7 +1453,13 @@ mod tests {
 
     #[test]
     fn sysevent_payload_layout() {
-        let ev = SysEvent { cabinet: 0x0102, drawer: 0x0304, module_type: 0xDB, unit_id: 0x07, condition: 0xDB };
+        let ev = SysEvent {
+            cabinet: 0x0102,
+            drawer: 0x0304,
+            module_type: 0xDB,
+            unit_id: 0x07,
+            condition: 0xDB,
+        };
         let p = ev.to_payload();
         assert_eq!(p.len(), 24);
         assert_eq!(&p[0..2], &0x0102u16.to_le_bytes());
@@ -1453,18 +1538,32 @@ mod tests {
         let mut img = vec![0u8; CNS_SIZE * 2];
         let base = CnsArea::cpu_offset(1);
         put64(&mut img, base + CNS_HALT, 6); // double error
-        put64(&mut img, base + CNS_GPR_BASE + 21 * 8, 0xffff_8000_0010_0000); // r21 = impure base
-        put64(&mut img, base + CNS_GPR_BASE + 22 * 8, 0x8000_0000_dead_beef); // r22, bit 63 set
+        put64(
+            &mut img,
+            base + CNS_GPR_BASE + 21 * 8,
+            0xffff_8000_0010_0000,
+        ); // r21 = impure base
+        put64(
+            &mut img,
+            base + CNS_GPR_BASE + 22 * 8,
+            0x8000_0000_dead_beef,
+        ); // r22, bit 63 set
         put64(&mut img, base + CNS_WHAMI, 1);
         put64(&mut img, base + CNS_HALT_CODE, 0x1001);
 
         let c = CnsArea::parse(&img, base).expect("CNS should decode");
         assert_eq!(c.halt, 6);
-        assert_eq!(CnsArea::halt_reason_name(c.halt), "double error (machine check during machine check)");
+        assert_eq!(
+            CnsArea::halt_reason_name(c.halt),
+            "double error (machine check during machine check)"
+        );
         assert_eq!(c.whami, 1);
         assert_eq!(c.gpr[21], 0xffff_8000_0010_0000);
         assert_eq!(c.mchk_summary(), 0x8000_0000_dead_beef);
-        assert!((c.mchk_summary() as i64) < 0, "bit63 set => severe (0x1001)");
+        assert!(
+            (c.mchk_summary() as i64) < 0,
+            "bit63 set => severe (0x1001)"
+        );
         assert_eq!(c.halt_code, 0x1001);
         // out-of-range slice rejected
         assert!(CnsArea::parse(&img, CNS_SIZE * 2 - 8).is_none());
@@ -1524,7 +1623,14 @@ mod tests {
 
     #[test]
     fn base_time_roundtrip() {
-        let bt = BaseTime { second: 59, minute: 30, hour: 13, day: 2, month: 7, year: 26 };
+        let bt = BaseTime {
+            second: 59,
+            minute: 30,
+            hour: 13,
+            day: 2,
+            month: 7,
+            year: 26,
+        };
         let p = bt.to_payload();
         assert_eq!(p.len(), 8);
         // 6 date bytes at [0..6], ordered sec,min,hour,day,month,year; [6..8] pad.

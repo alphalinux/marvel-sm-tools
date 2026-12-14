@@ -5,16 +5,20 @@
 
 use crate::common::{Global, R};
 use marvel_sm::{
-    fmt_ip, rd_i16, rd_u16, rd_u32, SmSocket,
-    OPCODE_GET_VOLTAGE, OPCODE_GET_TEMPERATURE, OPCODE_GET_FAN_RPM,
-    OPCODE_SET_FAN_SPEED, OPCODE_SET_OCP_DISPLAY, OPCODE_SET_ATTENTION,
-    OPCODE_GET_SWITCH_STATE, OPCODE_GET_PS_STATE, OPCODE_GET_ATTENTION,
-    OPCODE_GET_INTRUSION, OPCODE_GET_PS_TRAY,
+    OPCODE_GET_ATTENTION, OPCODE_GET_FAN_RPM, OPCODE_GET_INTRUSION, OPCODE_GET_PS_STATE,
+    OPCODE_GET_PS_TRAY, OPCODE_GET_SWITCH_STATE, OPCODE_GET_TEMPERATURE, OPCODE_GET_VOLTAGE,
+    OPCODE_SET_ATTENTION, OPCODE_SET_FAN_SPEED, OPCODE_SET_OCP_DISPLAY, SmSocket, fmt_ip, rd_i16,
+    rd_u16, rd_u32,
 };
 
 const FAN_NAMES: &[&str] = &[
-    "Back Fan 0", "Back Fan 1", "Front Fan 2", "Front Fan 3",
-    "PCI Fan", "PS0 Fan", "PS1 Fan",
+    "Back Fan 0",
+    "Back Fan 1",
+    "Front Fan 2",
+    "Front Fan 3",
+    "PCI Fan",
+    "PS0 Fan",
+    "PS1 Fan",
 ];
 
 const USAGE: &str = "env voltages|temps|fans [set <idx> <speed>]|switch|psstate|\
@@ -23,9 +27,8 @@ attn [set] <type> <idx> ...|ocp <text>|intrusion|pstray; see smctl help";
 /// Rails reported by the MBM (dst 10.0.0.1), in index order: board and
 /// backplane supplies. See mbm-environment.md.
 const MBM_VOLTAGE_NAMES: &[&str] = &[
-    "MBM 2.5V", "MBM 3.3V", "MBM 5.0V", "MBM 12V",
-    "BP 1.5V", "BP 1.8V", "BP 2.5V", "BP 3.3V", "BP 5.0V", "BP 12V",
-    "BP -12V", "BP 5.0V",
+    "MBM 2.5V", "MBM 3.3V", "MBM 5.0V", "MBM 12V", "BP 1.5V", "BP 1.8V", "BP 2.5V", "BP 3.3V",
+    "BP 5.0V", "BP 12V", "BP -12V", "BP 5.0V",
 ];
 
 /// Rails reported by the CMM (dst 10.0.1.0): EV7 core, Term, RIMM, the DUO
@@ -89,7 +92,9 @@ fn query(sm: &SmSocket, opcode: u16, dst: Option<u32>, payload: &[u8]) -> R<Vec<
 
 fn cmd_voltages(sm: &SmSocket, dst: Option<u32>) -> R<()> {
     let p = query(sm, OPCODE_GET_VOLTAGE, dst, &[])?;
-    if p.len() < 4 { return Err("short response".into()); }
+    if p.len() < 4 {
+        return Err("short response".into());
+    }
     // The rails answered depend on which micro actually replies: dst, if the
     // caller addressed one explicitly, else whichever micro the socket is
     // connected to (--mbm).
@@ -100,62 +105,85 @@ fn cmd_voltages(sm: &SmSocket, dst: Option<u32>) -> R<()> {
     // envmon_voltages() in the MBM and copied out verbatim by
     // envgrp_getVoltage(), so this is a snapshot refreshed about every 10s,
     // not a live sensor read.
-    println!("{:<4}  {:<10}  {:>6}  {:>8}  {:>8}  {:>17}  {:>17}",
-        "idx", "rail", "status", "value", "nominal", "warn lo..hi", "fail lo..hi");
+    println!(
+        "{:<4}  {:<10}  {:>6}  {:>8}  {:>8}  {:>17}  {:>17}",
+        "idx", "rail", "status", "value", "nominal", "warn lo..hi", "fail lo..hi"
+    );
     println!("{}", "-".repeat(84));
     for i in 0..count {
         let off = 4 + i * 28;
-        if off + 28 > p.len() { break; }
+        if off + 28 > p.len() {
+            break;
+        }
         let idx = rd_u16(&p, off);
         let status = rd_i16(&p, off + 2);
         let v: [i32; 6] = std::array::from_fn(|j| rd_u32(&p, off + 4 + j * 4) as i32);
         let (value, nominal, warn_hi, warn_lo, fail_hi, fail_lo) =
             (v[0], v[1], v[2], v[3], v[4], v[5]);
         let name = names.get(idx as usize).copied().unwrap_or("-");
-        println!("{:<4}  {:<10}  {:>6}  {:>8}  {:>8}  {:>8}{:>9}  {:>8}{:>9}",
-            idx, name, env_status(status), value, nominal,
-            warn_lo, warn_hi, fail_lo, fail_hi);
+        println!(
+            "{:<4}  {:<10}  {:>6}  {:>8}  {:>8}  {:>8}{:>9}  {:>8}{:>9}",
+            idx,
+            name,
+            env_status(status),
+            value,
+            nominal,
+            warn_lo,
+            warn_hi,
+            fail_lo,
+            fail_hi
+        );
     }
     Ok(())
 }
 
 fn cmd_temps(sm: &SmSocket, dst: Option<u32>) -> R<()> {
     let p = query(sm, OPCODE_GET_TEMPERATURE, dst, &[])?;
-    if p.len() < 4 { return Err("short response".into()); }
+    if p.len() < 4 {
+        return Err("short response".into());
+    }
     let target = &fmt_ip(dst.unwrap_or(sm.dst_ip));
     let count = rd_u32(&p, 0) as usize;
     // entry: [idx:u16 status:i16][value:u32][f2:u32][f3:u32]
-    println!("{:<4}  {:<6}  {:>6}  {:>6}  {:>10}  {:>10}",
-        "idx", "sensor", "status", "value", "f2", "f3");
+    println!(
+        "{:<4}  {:<6}  {:>6}  {:>6}  {:>10}  {:>10}",
+        "idx", "sensor", "status", "value", "f2", "f3"
+    );
     println!("{}", "-".repeat(56));
     for i in 0..count {
         let off = 4 + i * 16;
-        if off + 16 > p.len() { break; }
+        if off + 16 > p.len() {
+            break;
+        }
         let w: [u32; 4] = std::array::from_fn(|j| rd_u32(&p, off + j * 4));
         let idx = (w[0] & 0xffff) as u16;
         let status = ((w[0] >> 16) & 0xffff) as i16;
         let name = temp_name(target, idx);
-        println!("{:<4}  {:<6}  {:>6}  {:>6}  {:>10}  {:>10}",
-            idx, name, status, w[1], w[2], w[3]);
+        println!(
+            "{:<4}  {:<6}  {:>6}  {:>6}  {:>10}  {:>10}",
+            idx, name, status, w[1], w[2], w[3]
+        );
     }
     Ok(())
 }
 
 fn cmd_fans(sm: &SmSocket) -> R<()> {
     let p = query(sm, OPCODE_GET_FAN_RPM, None, &[])?;
-    if p.len() < 4 { return Err("short response".into()); }
+    if p.len() < 4 {
+        return Err("short response".into());
+    }
     let count = rd_u32(&p, 0) as usize;
     // entry: [idx][rpm][warn][fail]
-    println!("{:<12}  {:>6}  {:>5}  {:>5}",
-        "fan", "rpm", "warn", "fail");
+    println!("{:<12}  {:>6}  {:>5}  {:>5}", "fan", "rpm", "warn", "fail");
     println!("{}", "-".repeat(36));
     for i in 0..count {
         let off = 4 + i * 16;
-        if off + 16 > p.len() { break; }
+        if off + 16 > p.len() {
+            break;
+        }
         let w: [u32; 4] = std::array::from_fn(|j| rd_u32(&p, off + j * 4));
         let name = FAN_NAMES.get(i).copied().unwrap_or("?");
-        println!("{:<12}  {:>6}  {:>5}  {:>5}",
-            name, w[1], w[2], w[3]);
+        println!("{:<12}  {:>6}  {:>5}  {:>5}", name, w[1], w[2], w[3]);
     }
     Ok(())
 }
@@ -184,15 +212,25 @@ fn cmd_switch(sm: &SmSocket) -> R<()> {
 
 fn cmd_psstate(sm: &SmSocket) -> R<()> {
     let p = query(sm, OPCODE_GET_PS_STATE, None, &[])?;
-    if p.len() < 4 { return Err("short response".into()); }
+    if p.len() < 4 {
+        return Err("short response".into());
+    }
     let count = rd_u32(&p, 0) as usize;
-    println!("{:<4}  {:>10}  {:>10}  {:>10}  {:>10}", "idx", "f0", "f1", "f2", "f3");
+    println!(
+        "{:<4}  {:>10}  {:>10}  {:>10}  {:>10}",
+        "idx", "f0", "f1", "f2", "f3"
+    );
     println!("{}", "-".repeat(52));
     for i in 0..count {
         let off = 4 + i * 16;
-        if off + 16 > p.len() { break; }
+        if off + 16 > p.len() {
+            break;
+        }
         let w: [u32; 4] = std::array::from_fn(|j| rd_u32(&p, off + j * 4));
-        println!("{:<4}  {:>10}  {:>10}  {:>10}  {:>10}", i, w[0], w[1], w[2], w[3]);
+        println!(
+            "{:<4}  {:>10}  {:>10}  {:>10}  {:>10}",
+            i, w[0], w[1], w[2], w[3]
+        );
     }
     Ok(())
 }
@@ -222,13 +260,17 @@ fn cmd_ocp(sm: &SmSocket, text: &str) -> R<()> {
 
 fn cmd_intrusion(sm: &SmSocket) -> R<()> {
     let p = query(sm, OPCODE_GET_INTRUSION, None, &[])?;
-    if p.len() < 4 { return Err("short response".into()); }
+    if p.len() < 4 {
+        return Err("short response".into());
+    }
     let count = rd_u32(&p, 0) as usize;
     println!("{:<4}  {:>10}", "idx", "state");
     println!("{}", "-".repeat(18));
     for i in 0..count {
         let off = 4 + i * 4;
-        if off + 4 > p.len() { break; }
+        if off + 4 > p.len() {
+            break;
+        }
         let state = rd_u32(&p, off);
         println!("{:<4}  0x{state:08x}", i);
     }
@@ -237,13 +279,17 @@ fn cmd_intrusion(sm: &SmSocket) -> R<()> {
 
 fn cmd_pstray(sm: &SmSocket) -> R<()> {
     let p = query(sm, OPCODE_GET_PS_TRAY, None, &[])?;
-    if p.len() < 4 { return Err("short response".into()); }
+    if p.len() < 4 {
+        return Err("short response".into());
+    }
     let count = rd_u32(&p, 0) as usize;
     println!("{:<4}  {:>10}  {:>10}  {:>10}", "idx", "f0", "f1", "f2");
     println!("{}", "-".repeat(40));
     for i in 0..count {
         let off = 4 + i * 12;
-        if off + 12 > p.len() { break; }
+        if off + 12 > p.len() {
+            break;
+        }
         let w: [u32; 3] = std::array::from_fn(|j| rd_u32(&p, off + j * 4));
         println!("{:<4}  {:>10}  {:>10}  {:>10}", i, w[0], w[1], w[2]);
     }

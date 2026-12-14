@@ -12,7 +12,6 @@
 
 use crate::{field, rd_ip, rd_u16, rd_u32};
 
-
 type R<T> = Result<T, Box<dyn std::error::Error>>;
 
 pub const OPCODE_GET_CMM_STATE: u16 = 0x0310;
@@ -83,7 +82,12 @@ pub fn pmus_handles_locally(opcode: u16) -> bool {
 /// address, `node_default` the node that normally handles the opcode, and
 /// `pmus` the PMUS address the socket talks to. Returns the destination, or an
 /// error when the choice would send a forwarded opcode to the PMUS itself.
-pub fn choose_dst(opcode: u16, explicit: Option<u32>, node_default: Option<u32>, pmus: u32) -> R<u32> {
+pub fn choose_dst(
+    opcode: u16,
+    explicit: Option<u32>,
+    node_default: Option<u32>,
+    pmus: u32,
+) -> R<u32> {
     let local = pmus_handles_locally(opcode);
     let dst = explicit
         .or(node_default)
@@ -129,7 +133,15 @@ impl ErrLogRange {
 /// 2000 (checked live: `06 01 00 01 01 00` matched a console line stamped
 /// 2000/01/01 00:01:06).
 pub fn fmt_log_timestamp(t: &[u8; 6]) -> String {
-    format!("{:04}/{:02}/{:02} {:02}:{:02}:{:02}", 2000 + t[5] as u32, t[4], t[3], t[2], t[1], t[0])
+    format!(
+        "{:04}/{:02}/{:02} {:02}:{:02}:{:02}",
+        2000 + t[5] as u32,
+        t[4],
+        t[3],
+        t[2],
+        t[1],
+        t[0]
+    )
 }
 
 /// One reply to GET ERROR LOG ENTRY (0x0B04), as seen live: u16 index, six-byte
@@ -335,7 +347,9 @@ pub fn telnet_addr_from_response(payload: &[u8]) -> Option<(u32, u16)> {
     }
     let ip = rd_ip(payload, 0);
     let port = rd_u16(payload, 4);
-    (VCONS_PORT_MIN..=VCONS_PORT_MAX).contains(&port).then_some((ip, port))
+    (VCONS_PORT_MIN..=VCONS_PORT_MAX)
+        .contains(&port)
+        .then_some((ip, port))
 }
 
 /// DISCONNECT PORT (0x0E0B): 20-byte request, a u16 port padded to 4.
@@ -410,7 +424,10 @@ mod tests {
         let e = ErrLogEntry::parse(&p).unwrap();
         assert_eq!((e.index, e.kind), (109, 1));
         assert_eq!(fmt_log_timestamp(&e.timestamp), "2000/01/01 00:01:06");
-        assert_eq!(e.text, "~ENV-W-(envmon) MBM(cab:00, drw:0) PCI Expander Cover was opened");
+        assert_eq!(
+            e.text,
+            "~ENV-W-(envmon) MBM(cab:00, drw:0) PCI Expander Cover was opened"
+        );
         assert!(ErrLogEntry::parse(&p[..10]).is_none());
     }
 
@@ -433,7 +450,10 @@ mod tests {
 
     #[test]
     fn knob_value_decodes_the_live_reply() {
-        assert_eq!(knob_value(&[5, 0, 0x45, 0x53, 0x34, 0x37, 0, 0, 0]).as_deref(), Some("ES47"));
+        assert_eq!(
+            knob_value(&[5, 0, 0x45, 0x53, 0x34, 0x37, 0, 0, 0]).as_deref(),
+            Some("ES47")
+        );
         assert_eq!(knob_value(&[9, 0, 1]), None);
         assert_eq!(knob_value(&[]), None);
     }
@@ -445,9 +465,15 @@ mod tests {
 
     #[test]
     fn fru_read_layout() {
-        assert_eq!(fru_read_payload(3, 0x10, 64).unwrap(), vec![3, 0, 0x10, 0, 64, 0]);
+        assert_eq!(
+            fru_read_payload(3, 0x10, 64).unwrap(),
+            vec![3, 0, 0x10, 0, 64, 0]
+        );
         assert!(fru_read_payload(0, 0, 0x200).is_err());
-        assert_eq!(fru_read_reply(&[2, 0, 0xaa, 0xbb, 0xcc]), Some(&[0xaa, 0xbb][..]));
+        assert_eq!(
+            fru_read_reply(&[2, 0, 0xaa, 0xbb, 0xcc]),
+            Some(&[0xaa, 0xbb][..])
+        );
         assert_eq!(fru_read_reply(&[5, 0, 1]), None);
         assert_eq!(fru_read_reply(&[]), None);
     }
@@ -472,9 +498,15 @@ mod tests {
     #[test]
     fn telnet_addr_decodes_the_live_reply() {
         let r = [0x0a, 0xfd, 0x00, 0x01, 0x43, 0x01, 0, 0];
-        assert_eq!(telnet_addr_from_response(&r), Some((u32::from_be_bytes([10, 253, 0, 1]), 323)));
+        assert_eq!(
+            telnet_addr_from_response(&r),
+            Some((u32::from_be_bytes([10, 253, 0, 1]), 323))
+        );
         assert_eq!(telnet_addr_from_response(&r[..5]), None);
-        assert_eq!(telnet_addr_from_response(&[10, 253, 0, 1, 0x41, 0x01]), None);
+        assert_eq!(
+            telnet_addr_from_response(&[10, 253, 0, 1, 0x41, 0x01]),
+            None
+        );
     }
 
     #[test]
@@ -498,11 +530,17 @@ mod tests {
         let pmus = u32::from_be_bytes([10, 253, 0, 1]);
         let mbm = MBM_NODE_IP;
         // Forwarded opcodes default to the MBM node, and refuse the PMUS.
-        assert_eq!(choose_dst(OPCODE_ERR_LOG_COUNT, None, None, pmus).unwrap(), mbm);
+        assert_eq!(
+            choose_dst(OPCODE_ERR_LOG_COUNT, None, None, pmus).unwrap(),
+            mbm
+        );
         assert!(choose_dst(OPCODE_ERR_LOG_COUNT, Some(pmus), None, pmus).is_err());
         assert!(choose_dst(OPCODE_RESET_MICRO, Some(pmus), None, pmus).is_err());
         // Locally serviced opcodes keep the PMUS.
-        assert_eq!(choose_dst(OPCODE_PMU_SUBSCRIBE, None, None, pmus).unwrap(), pmus);
+        assert_eq!(
+            choose_dst(OPCODE_PMU_SUBSCRIBE, None, None, pmus).unwrap(),
+            pmus
+        );
         assert_eq!(choose_dst(0x0407, None, None, pmus).unwrap(), pmus);
         // An explicit node wins.
         let cmm = CMM_NODE_IP;
@@ -511,10 +549,14 @@ mod tests {
 
     #[test]
     fn local_table_matches_the_doc() {
-        for op in [0x0323, 0x0b07, 0x0e0b, 0x0e02, 0x0407, 0x0b05, 0x0330, 0x0701] {
+        for op in [
+            0x0323, 0x0b07, 0x0e0b, 0x0e02, 0x0407, 0x0b05, 0x0330, 0x0701,
+        ] {
             assert!(pmus_handles_locally(op), "{op:04x}");
         }
-        for op in [0x0b02, 0x0b04, 0x0801, 0x0e01, 0x0e07, 0x0e0a, 0x0703, 0x0a01, 0x0310] {
+        for op in [
+            0x0b02, 0x0b04, 0x0801, 0x0e01, 0x0e07, 0x0e0a, 0x0703, 0x0a01, 0x0310,
+        ] {
             assert!(!pmus_handles_locally(op), "{op:04x}");
         }
     }

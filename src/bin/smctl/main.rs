@@ -21,7 +21,7 @@ mod sysevent;
 mod topo;
 mod vrm;
 
-use common::{dump, hex, hex_bytes, num, Global, R};
+use common::{Global, R, dump, hex, hex_bytes, num};
 use marvel_sm::*;
 use std::io::{Read, Write};
 use std::net::TcpStream;
@@ -141,7 +141,12 @@ impl Ctx<'_> {
         };
         eprintln!("0x{opcode:04x} -> {} payload={}", fmt_ip(dst), hex(payload));
         let resp = self.sm.request_to(opcode, dst, payload)?;
-        eprintln!("response: opcode=0x{:04x} result=0x{:04x}  {} payload bytes", resp.opcode, resp.result, resp.payload.len());
+        eprintln!(
+            "response: opcode=0x{:04x} result=0x{:04x}  {} payload bytes",
+            resp.opcode,
+            resp.result,
+            resp.payload.len()
+        );
         Ok(resp)
     }
 
@@ -179,7 +184,13 @@ fn errlog(c: &Ctx, a: &[String]) -> R<()> {
             let idx: u16 = num(a.get(1).ok_or("errlog entry <n>")?)?;
             let r = c.call(OPCODE_ERR_LOG_ENTRY, None, &err_log_entry_payload(idx))?;
             match ErrLogEntry::parse(&r.payload) {
-                Some(e) => println!("#{} {} kind={} {}", e.index, fmt_log_timestamp(&e.timestamp), e.kind, e.text),
+                Some(e) => println!(
+                    "#{} {} kind={} {}",
+                    e.index,
+                    fmt_log_timestamp(&e.timestamp),
+                    e.kind,
+                    e.text
+                ),
                 None => dump(&r.payload),
             }
             fail_on(&r);
@@ -193,10 +204,20 @@ fn errlog(c: &Ctx, a: &[String]) -> R<()> {
                 let e = c.call(OPCODE_ERR_LOG_ENTRY, None, &err_log_entry_payload(idx))?;
                 match ErrLogEntry::parse(&e.payload) {
                     Some(en) if e.result == 0 => {
-                        println!("#{} {} kind={} {}", en.index, fmt_log_timestamp(&en.timestamp), en.kind, en.text)
+                        println!(
+                            "#{} {} kind={} {}",
+                            en.index,
+                            fmt_log_timestamp(&en.timestamp),
+                            en.kind,
+                            en.text
+                        )
                     }
                     _ => {
-                        println!("--- entry {idx}: result=0x{:04x}, {} bytes", e.result, e.payload.len());
+                        println!(
+                            "--- entry {idx}: result=0x{:04x}, {} bytes",
+                            e.result,
+                            e.payload.len()
+                        );
                         dump(&e.payload);
                     }
                 }
@@ -260,7 +281,8 @@ fn vcons(c: &Ctx, a: &[String]) -> R<()> {
         if r.result != 0 {
             return Err(format!("console lookup failed: result 0x{:04x}", r.result).into());
         }
-        telnet_addr_from_response(&r.payload).ok_or_else(|| "no console address in the reply".into())
+        telnet_addr_from_response(&r.payload)
+            .ok_or_else(|| "no console address in the reply".into())
     };
     let hp_sp = |a: &[String]| -> R<(u8, u8)> {
         Ok((
@@ -328,7 +350,12 @@ fn attach(host: &str, port: u16) -> R<()> {
 fn main() -> R<()> {
     // The global options may appear anywhere on the line; everything else,
     // including a subcommand's own flags, is passed through in order.
-    let mut g = Global { mbm: "10.253.0.1".to_string(), to: None, yes: false, timeout: None };
+    let mut g = Global {
+        mbm: "10.253.0.1".to_string(),
+        to: None,
+        yes: false,
+        timeout: None,
+    };
     let mut rest: Vec<String> = Vec::new();
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
@@ -364,7 +391,7 @@ fn main() -> R<()> {
             return match args.first().map(String::as_str) {
                 Some(a) if partition::ACTIONS.contains(&a) => partition::run(&g, args),
                 _ => part::run(&g, args),
-            }
+            };
         }
         "crashdump" => {
             g.no_to("crashdump")?;
@@ -393,7 +420,10 @@ fn main() -> R<()> {
             c.show(&r);
         }
         "query" => {
-            let which = args.first().map(String::as_str).ok_or("query <what> [hex bytes...]")?;
+            let which = args
+                .first()
+                .map(String::as_str)
+                .ok_or("query <what> [hex bytes...]")?;
             let (op, def) = match which {
                 "cmmstate" => (OPCODE_GET_CMM_STATE, Some(CMM_NODE_IP)),
                 "cpuinfo" => (OPCODE_GET_CPU_INFO, Some(CMM_NODE_IP)),
@@ -410,7 +440,11 @@ fn main() -> R<()> {
             let dev: u16 = num(args.first().ok_or("fru <device> [offset] [len]")?)?;
             let off: u16 = args.get(1).map(|s| num(s)).transpose()?.unwrap_or(0);
             let len: u16 = args.get(2).map(|s| num(s)).transpose()?.unwrap_or(64);
-            let r = c.call(OPCODE_GET_EEROM, Some(CMM_NODE_IP), &fru_read_payload(dev, off, len)?)?;
+            let r = c.call(
+                OPCODE_GET_EEROM,
+                Some(CMM_NODE_IP),
+                &fru_read_payload(dev, off, len)?,
+            )?;
             match fru_read_reply(&r.payload) {
                 Some(data) => {
                     println!("{} bytes from device {dev} offset {off}:", data.len());
@@ -427,7 +461,11 @@ fn main() -> R<()> {
             // The CMM sends the same length and bytes back.
             let echoed = r.payload.starts_with(&want);
             let ok = r.result == 0 && echoed;
-            println!("echo {} ({} bytes sent, echoed back: {echoed})", if ok { "OK" } else { "FAILED" }, want.len());
+            println!(
+                "echo {} ({} bytes sent, echoed back: {echoed})",
+                if ok { "OK" } else { "FAILED" },
+                want.len()
+            );
             if !ok {
                 c.show(&r);
                 std::process::exit(1);
@@ -449,13 +487,19 @@ fn main() -> R<()> {
             }
             Some("set") => {
                 c.g.gate("knob set");
-                let (name, val) = (args.get(1).ok_or("knob set <name> <value>")?, args.get(2).ok_or("knob set <name> <value>")?);
+                let (name, val) = (
+                    args.get(1).ok_or("knob set <name> <value>")?,
+                    args.get(2).ok_or("knob set <name> <value>")?,
+                );
                 c.show(&c.call(OPCODE_SET_KNOB, None, &set_knob_payload(name, val)?)?);
             }
             _ => return Err("knob get <name> | set <name> <value>".into()),
         },
         "ev7" => {
-            let sub = args.first().map(String::as_str).ok_or("ev7 reset|pulse|halt <cpu> ...")?;
+            let sub = args
+                .first()
+                .map(String::as_str)
+                .ok_or("ev7 reset|pulse|halt <cpu> ...")?;
             let cpu: u8 = num(args.get(1).ok_or("ev7: missing <cpu>")?)?;
             let onoff = |i: usize| -> R<bool> {
                 match args.get(i).map(String::as_str) {
@@ -477,7 +521,10 @@ fn main() -> R<()> {
             // Targets: cmm, mbm, all (CMM first so the MBM reset cannot cut it
             // short), or a micro's IP. The micro to reset is the packet's
             // destination; the CMM handles 0x0E0A with smlan_reboot.
-            let what = args.first().map(String::as_str).ok_or("resetmicro cmm|mbm|all|<ip>")?;
+            let what = args
+                .first()
+                .map(String::as_str)
+                .ok_or("resetmicro cmm|mbm|all|<ip>")?;
             let targets: Vec<u32> = match what {
                 "cmm" => vec![CMM_NODE_IP],
                 "mbm" => vec![MBM_NODE_IP],
@@ -494,12 +541,19 @@ fn main() -> R<()> {
                 match c.call(OPCODE_RESET_MICRO, Some(*ip), &[]) {
                     Ok(r) if r.result == 0 => println!("{}: reset acknowledged", fmt_ip(*ip)),
                     Ok(r) => println!("{}: result 0x{:04x}", fmt_ip(*ip), r.result),
-                    Err(e) => println!("{}: no ack ({e}); it may have reset before replying", fmt_ip(*ip)),
+                    Err(e) => println!(
+                        "{}: no ack ({e}); it may have reset before replying",
+                        fmt_ip(*ip)
+                    ),
                 }
             }
             if targets.contains(&MBM_NODE_IP) {
-                println!("MBM reset: allow about 2 minutes, and wait for MBM> on the console before sending anything.");
-                println!("Whether the MBM services 0x0E0A for itself is unconfirmed; check the console.");
+                println!(
+                    "MBM reset: allow about 2 minutes, and wait for MBM> on the console before sending anything."
+                );
+                println!(
+                    "Whether the MBM services 0x0E0A for itself is unconfirmed; check the console."
+                );
             }
         }
         "raw" => {

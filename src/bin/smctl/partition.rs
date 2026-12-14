@@ -19,10 +19,10 @@
 // Result codes seen from the firmware: 0=ok, 0x5003=not powered,
 // 0x4017=OCP switch off, 0x4018=busy/locked.
 
-use crate::common::{num, Global, R};
+use crate::common::{Global, R, num};
 use marvel_sm::{
-    partition_action, OPCODE_PART_ABORT, OPCODE_PART_HALT, OPCODE_PART_POWER_OFF,
-    OPCODE_PART_POWER_ON, OPCODE_PART_RESET, OPCODE_PART_TEST,
+    OPCODE_PART_ABORT, OPCODE_PART_HALT, OPCODE_PART_POWER_OFF, OPCODE_PART_POWER_ON,
+    OPCODE_PART_RESET, OPCODE_PART_TEST, partition_action,
 };
 
 /// The actions this module handles; `part` sends anything else to part.rs.
@@ -73,14 +73,22 @@ pub fn run(g: &Global, args: &[String]) -> R<()> {
     }
 
     let sm = g.connect(10)?;
-    eprintln!("partition {label}: HP {hp} via MBM {mbm}{}",
-        if opcode == OPCODE_PART_RESET && skip_diag { " (skip diagnostics)" } else { "" });
+    eprintln!(
+        "partition {label}: HP {hp} via MBM {mbm}{}",
+        if opcode == OPCODE_PART_RESET && skip_diag {
+            " (skip diagnostics)"
+        } else {
+            ""
+        }
+    );
 
     let resp = partition_action(&sm, opcode, hp, skip_diag)?;
     let r = resp.result;
     println!(
         "{label} HP {hp}: opcode=0x{:04x} result=0x{:04x} ({})",
-        resp.opcode, r, result_name(r),
+        resp.opcode,
+        r,
+        result_name(r),
     );
     if r != 0 {
         std::process::exit(1);
