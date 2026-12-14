@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Find every PAL store to logout frame+0x50 (halt_code) and the immediate
 values (lda rX,imm(r31)) that feed it within the preceding window."""
 import sys, struct

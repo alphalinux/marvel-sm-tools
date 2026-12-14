@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // smctl crashdump: drain stored EV7 machine-check logout frames from an MBM over the
 // SM protocol (UDP:711, opcode 0xB05) and write a raw + decoded archive.
 //

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // smctl rtc: Date/Time group (0x0DXX). Get/set the system base time, read
 // partition delta time and microprocessor uptime.
 //

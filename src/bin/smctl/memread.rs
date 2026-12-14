@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // smctl memread: read EV7 memory/CSR space via the CMM SROM-mailbox examine
 // primitive (SM opcode 0x050e -> smlan_ev7 -> smlan_ev7_read). Requires a
 // RESPONSIVE EV7 (the SROM mailbox is serviced by the CPU); a fully wedged CPU

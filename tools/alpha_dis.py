@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Minimal Alpha disassembler, enough to read PALcode mchk flow."""
 import sys, struct
 

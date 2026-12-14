@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Scan inflated Alpha image for `lda rX, 0x100x(r31)` (halt-code loads) and
 nearby stores, to locate the PALcode mchk handler that writes logout halt_code."""
 import sys, struct

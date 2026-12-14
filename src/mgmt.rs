@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 //! Management-plane opcodes for a single-partition box: error log, PMU alert
 //! subscription, firmware version, EV7 reset, SMV knobs, echo, virtual console
 //! and micro reset.

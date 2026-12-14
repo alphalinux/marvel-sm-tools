@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // smctl scandump: trigger an EV7 JTAG scan dump via the CMM (SM opcode 0x50a ->
 // smlan_ev7 -> ev7_scandump). The scan chain is port-driven (cpu_scan_dump_block),
 // independent of the EV7 executing, so it works on a HALTED/wedged CPU (gated

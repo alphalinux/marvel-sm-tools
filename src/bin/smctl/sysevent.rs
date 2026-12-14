@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // smctl sysevent: inject a 0x680 system-event machine check onto a target EV7 via
 // the CMM (SM opcode 0x416 -> smlan_ev7 -> srom_logout_rsp).
 //

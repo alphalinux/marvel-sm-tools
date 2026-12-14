@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 use std::net::{IpAddr, UdpSocket};
 use std::time::Duration;
 

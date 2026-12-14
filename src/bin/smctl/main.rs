@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // smctl: system management commands for a Marvel (EV7 AlphaServer) box, sent
 // over the SM protocol (UDP port 711) to the PMUS on the MBM.
 //

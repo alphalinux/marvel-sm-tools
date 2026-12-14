@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // smctl part: the rest of the partition control group (0x04XX) that
 // partition.rs does not cover. Read-only queries run as given; anything that
 // changes MBM or partition state needs --yes.

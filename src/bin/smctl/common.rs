@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // Helpers shared by the smctl subcommands.
 
 use marvel_sm::SmSocket;

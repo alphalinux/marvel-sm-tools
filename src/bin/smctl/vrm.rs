@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // smctl vrm: Get VRM Status (0x090F). The CMM implements it as
 // smlan_handler_get_ev7_status; the MBM must have a PMUS table entry for
 // the opcode (patch 0006 in mbm-decompiler) or it answers status 0x0005.

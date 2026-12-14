@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // smctl topo: GET SYSTEM TOPOLOGY (0x0330). The PMUS answers it itself
 // (pmus_gettopology), one reply per node, then END OF LIST.
 

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // smctl env: environmental sensors and controls on the MBM and CMM
 // (0x0901-0x090E). `--to` picks the micro that answers voltages and temps.
 

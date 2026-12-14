@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Explore/unpack the Marvel SRM/PALcode MOP console image (deflate-packed)."""
 import sys, zlib, struct
 

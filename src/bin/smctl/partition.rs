@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // smctl part <action>: issue a hard-partition hardware action to the MBM
 // (pco_hwAction_pkt): reset / power on / power off / halt / test / abort.
 //

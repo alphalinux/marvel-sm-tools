@@ -99,3 +99,7 @@ documentation, and not every command has been exercised on a live box. Some
 commands need patched MBM firmware (`knob` and `vrm`, as noted in
 `smctl help`). Commands marked "changes state" can reset or power off
 hardware, so read the help text before passing `--yes`.
+
+## License
+
+GPL-3.0-or-later. See `COPYING`.
