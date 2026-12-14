@@ -333,17 +333,23 @@ pub fn get_topology(mbm_ip: &str) -> Result<Vec<TopologyNode>, Box<dyn std::erro
 // the raw response bytes regardless of decode success.
 // ---------------------------------------------------------------------------
 
-// HALT_CODE values (logout frame +0x50), established by reversing the PALcode
-// machine-check logout builder (GS1280_V73A.SYS.inflated FUN_00009fac @ 0x9fac):
+// HALT_CODE values (logout frame +0x50), from the V7.3-11 UNIX (OSF) PALcode
+// machine-check handler (PAL image file offset 0x17ec0):
 //
-//     halt_code = (mchk_summary < 0) ? 0x1001 : 0x1000;   // blt = bit 63
+//     halt_code = (t8 < 0) ? 0x1001 : 0x1000;   // blt = bit 63
 //
-// where mchk_summary is the EV7-delivered machine-check summary word. Bit 63
-// (sign) is the only selector. These are the ONLY two values this firmware ever
-// writes at +0x50. This field is NOT the architected mchk code (those are
-// 16-bit, 0x0080..0x0206, MCHK_K_* in OSF PALcode); it is a Marvel/EV7 status.
-pub const HALT_CODE_MCHK: u64 = 0x1000; // standard logged machine check
-pub const HALT_CODE_MCHK_SEVERE: u64 = 0x1001; // severe / non-retryable (summary bit 63 set)
+// In the UNIX PAL, t8 (r22) holds p_misc while PALcode runs (OSF_P_MISC_DEFS in
+// ev6_osf_pal_defs.mar): bit 63 PHYS (console 1-1 mapping), bit 62 SWITCH, the
+// machine-check code from bit 40, MCES in bits 16..23 and PS in the low bits.
+// Console init sets PHYS and the PAL clears it just before handing off to the
+// OS. So 0x1001 means the machine check hit while the SRM console was running
+// in PHYS mode and 0x1000 means the OS was running. It is not a severity, and it
+// does not come from the machine-check summary. Cross-checked on 48 unique
+// frames: every 0x1001 had an SRM EXC_ADDR and every 0x1000 a Linux one. This
+// field is NOT the architected mchk code (those are 16-bit, 0x0080..0x0206,
+// MCHK_K_* in OSF PALcode).
+pub const HALT_CODE_MCHK: u64 = 0x1000; // machine check while the OS was running
+pub const HALT_CODE_MCHK_CONSOLE: u64 = 0x1001; // machine check in console PHYS mode (p_misc bit 63)
 pub const HALT_CODE_SYS_EVENT: u64 = 0x1002; // synthetic CMM environmental system-event frame
 //
 // There is NO 0x1002 "double error abort" halt code. A true double machine
@@ -528,8 +534,8 @@ impl LogoutFrame {
 
     pub fn halt_code_name(&self) -> &'static str {
         match self.halt_code {
-            HALT_CODE_MCHK => "machine check (logged)",
-            HALT_CODE_MCHK_SEVERE => "machine check (severe/non-retryable)",
+            HALT_CODE_MCHK => "machine check (OS running)",
+            HALT_CODE_MCHK_CONSOLE => "machine check (console PHYS mode)",
             HALT_CODE_SYS_EVENT => "environmental system event (synthetic, CMM env_gen_680)",
             _ => "other/synthetic (not written by this PALcode)",
         }
@@ -570,7 +576,7 @@ pub const CNS_SIZE: usize = 0x3c0; // per-CPU stride
 pub struct CnsArea {
     pub flag: u64,      // +0x0   dump flag
     pub halt: u64,      // +0x8   halt code
-    pub gpr: [u64; 32], // +0x10  R0..R31 (R21=impure base, R22=mchk summary)
+    pub gpr: [u64; 32], // +0x10  R0..R31 (R21=impure base, R22=p_misc in PAL)
     pub impure: u64,    // +0x218 paltemps base
     pub whami: u64,     // +0x220 WHAMI
     pub halt_code: u64, // +0x248 halt code (secondary field)
@@ -618,9 +624,11 @@ impl CnsArea {
         }
     }
 
-    /// Saved r22, the EV7 machine-check summary word; bit 63 selects the logout
-    /// halt_code (set => 0x1001 severe, clear => 0x1000). See [`HALT_CODE_MCHK`].
-    pub fn mchk_summary(&self) -> u64 {
+    /// Saved r22. In the UNIX PAL, r22 (t8) holds p_misc while PALcode runs, and
+    /// its bit 63 (PHYS, console 1-1 mapping) selects the logout halt_code: set
+    /// => 0x1001 (console), clear => 0x1000 (OS). Meaningful only if the save
+    /// captured r22 in PAL mode. See [`HALT_CODE_MCHK`].
+    pub fn p_misc(&self) -> u64 {
         self.gpr[22]
     }
 }
@@ -794,9 +802,10 @@ impl ScanDump {
 }
 
 // ---------------------------------------------------------------------------
-// Scan-ring map: external bit->register definition built by correlation
-// (scripts/scanring_correlate.py; see SCANRING-CORRELATION.md). Maps each bit of
-// a named register to a scan-chain position so a hung CPU's .sd can be decoded.
+// Scan-ring map: external bit->register definition built by correlation (dump
+// with a register at value A, again at value B, and diff; see ScanDump::diff).
+// Maps each bit of a named register to a scan-chain position so a hung CPU's .sd
+// can be decoded. No complete map exists yet.
 // ---------------------------------------------------------------------------
 
 /// One mapped bit: register `label` bit `reg_bit` lives at scan (block, bit).
@@ -1524,7 +1533,7 @@ mod tests {
         assert_eq!(f.frame_type, LOGOUT_FRAME_TYPE_EV7);
         assert_eq!(f.version, 1);
         assert_eq!(f.halt_code, HALT_CODE_MCHK);
-        assert_eq!(f.halt_code_name(), "machine check (logged)");
+        assert_eq!(f.halt_code_name(), "machine check (OS running)");
         assert_eq!(f.exc_addr, 0x1234_5678_9abc);
         assert_eq!(f.whami, 0xdead_beef);
         assert!(f.subpkt_off_in_range);
@@ -1582,10 +1591,10 @@ mod tests {
         );
         assert_eq!(c.whami, 1);
         assert_eq!(c.gpr[21], 0xffff_8000_0010_0000);
-        assert_eq!(c.mchk_summary(), 0x8000_0000_dead_beef);
+        assert_eq!(c.p_misc(), 0x8000_0000_dead_beef);
         assert!(
-            (c.mchk_summary() as i64) < 0,
-            "bit63 set => severe (0x1001)"
+            (c.p_misc() as i64) < 0,
+            "bit63 set => console PHYS mode (0x1001)"
         );
         assert_eq!(c.halt_code, 0x1001);
         // out-of-range slice rejected

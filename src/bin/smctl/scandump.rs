@@ -34,15 +34,16 @@
 // build an EV7 scan-ring map empirically (no map exists in CMM firmware).
 //
 // --sd-decode FILE --map MAP: reconstruct named register values from a (hung)
-// scan dump using a scan-ring map (TSV: label, reg_bit, block, bit) built by the
-// correlation procedure. See SCANRING-CORRELATION.md.
+// scan dump using a scan-ring map (TSV: label, reg_bit, block, bit) built with
+// --sd-diff as described above.
 //
 // --decode FILE: offline decode of a captured per-CPU PAL impure (CNS) image.
 // On a fatal machine check the PALcode writes NO logout frame; it saves the
 // halt state into the per-CPU CNS area instead. Given that area's bytes (sliced
 // from a memory/scan image), this prints the halt code, reason, WHAMI, and the
-// saved GPRs (incl. r21=impure base and r22=mchk summary, whose bit 63 selects
-// logout halt_code 0x1000 vs 0x1001). The file may hold several CPUs back to
+// saved GPRs (incl. r21=impure base and r22). In the UNIX PAL r22 (t8) holds
+// p_misc, whose bit 63 (console PHYS mode) selects logout halt_code 0x1001; 0x1000
+// means the OS was running. The file may hold several CPUs back to
 // back (stride CNS_SIZE); --cpu N selects which slot.
 
 use crate::common::{Global, R, num};
@@ -198,19 +199,19 @@ fn decode_cns(path: &str, cpu: u8) -> Result<(), Box<dyn std::error::Error>> {
         CnsArea::halt_reason_name(cns.halt)
     );
     let halt_code_note = match cns.halt_code {
-        marvel_sm::HALT_CODE_MCHK => "machine check (logged)",
-        marvel_sm::HALT_CODE_MCHK_SEVERE => "machine check (severe/non-retryable)",
+        marvel_sm::HALT_CODE_MCHK => "machine check (OS running)",
+        marvel_sm::HALT_CODE_MCHK_CONSOLE => "machine check (console PHYS mode)",
         _ => "-",
     };
     println!("  halt_code  0x{:016x}  ({halt_code_note})", cns.halt_code);
-    let summ = cns.mchk_summary();
+    let p_misc = cns.p_misc();
     println!(
-        "  r22 (mchk summary) 0x{:016x}  -> logout halt_code {}",
-        summ,
-        if (summ as i64) < 0 {
-            "0x1001 (severe)"
+        "  r22 (p_misc) 0x{:016x}  -> logout halt_code {}",
+        p_misc,
+        if (p_misc as i64) < 0 {
+            "0x1001 (console PHYS mode)"
         } else {
-            "0x1000 (logged)"
+            "0x1000 (OS running)"
         }
     );
     println!("  r21 (impure base)  0x{:016x}", cns.gpr[21]);
@@ -224,7 +225,7 @@ fn decode_cns(path: &str, cpu: u8) -> Result<(), Box<dyn std::error::Error>> {
         println!("{line}");
     }
 
-    if cns.flag == 0 && cns.halt == 0 && cns.whami == 0 && summ == 0 {
+    if cns.flag == 0 && cns.halt == 0 && cns.whami == 0 && p_misc == 0 {
         eprintln!(
             "note: all key fields zero: wrong CPU slot, wrong base offset, or a never-populated area."
         );

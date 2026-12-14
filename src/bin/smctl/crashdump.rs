@@ -304,7 +304,7 @@ fn write_hex(w: &mut impl Write, b: &[u8]) -> Result<(), Box<dyn std::error::Err
 #[cfg(test)]
 mod tests {
     use super::load_payload;
-    use marvel_sm::{HALT_CODE_MCHK_SEVERE, LOGOUT_FRAME_TYPE_EV7, LogoutFrame};
+    use marvel_sm::{HALT_CODE_MCHK_CONSOLE, LOGOUT_FRAME_TYPE_EV7, LogoutFrame};
 
     #[test]
     fn skips_comments_and_offset_labels() {
@@ -341,8 +341,8 @@ mod tests {
         assert_eq!(f.version, 1);
         assert_eq!(f.whami, 0xdead_beef);
         assert_eq!(f.exc_addr, 0x1234_5678_9abc);
-        assert_eq!(f.halt_code, HALT_CODE_MCHK_SEVERE);
-        assert_eq!(f.halt_code_name(), "machine check (severe/non-retryable)");
+        assert_eq!(f.halt_code, HALT_CODE_MCHK_CONSOLE);
+        assert_eq!(f.halt_code_name(), "machine check (console PHYS mode)");
         assert!(f.subpkt_off_in_range);
         assert_eq!(f.subpkt_count, 1);
         assert_eq!(f.subpackets.len(), 1);
