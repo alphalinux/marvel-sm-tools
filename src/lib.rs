@@ -352,12 +352,15 @@ pub const HALT_CODE_MCHK: u64 = 0x1000; // machine check while the OS was runnin
 pub const HALT_CODE_MCHK_CONSOLE: u64 = 0x1001; // machine check in console PHYS mode (p_misc bit 63)
 pub const HALT_CODE_SYS_EVENT: u64 = 0x1002; // synthetic CMM environmental system-event frame
 //
-// There is NO 0x1002 "double error abort" halt code. A true double machine
-// check (or machine-check-in-PAL) never reaches the logout builder: the handler
-// (@0xa940) branches off at 0xa960/0xa968 BEFORE building any frame, records an
-// architected reason-for-halt (6 = double error, 7 = mchk in PAL) in the per-CPU
-// PAL impure area, dumps GPRs/IPRs (state-save @0x5c80/0xe180), then halts with
-// NO logout frame written.
+// There is NO 0x1002 "double error abort" halt code. In the UNIX PALcode (file
+// offset 0x10000 of the inflated SRM V7.3-11 image; MCHK vector 0x10500
+// branches to the handler at 0x17cc0), a double machine check never reaches
+// the logout builder: 0x17ce0/0x17ce4 test p_misc<16>, the machine check in
+// progress flag, and branch to 0x19e4c, which saves state (bsr 0x1b5f0),
+// records reason-for-halt 6 (double error) and halts through 0x14cc0 with no
+// logout frame written. A machine check taken in PAL mode (0x17ce8) records
+// reason 7 at 0x19e5c, but that path goes on to fill in a frame header, so it
+// may still produce a frame; that frame's HALT_CODE has not been traced.
 //
 // 0x1002 frames are not stale RAM either (an earlier note here said so): they are
 // synthetic frames manufactured by the *CMM*, not by PALcode at all. CMM
