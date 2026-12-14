@@ -57,7 +57,7 @@ pub fn run(g: &Global, args: &[String]) -> R<()> {
     let mut cpu: u8 = 0;
     let mut count: u16 = 0;
     let mut tftp = "10.253.0.254".to_string();
-    let mut name = "megalith-scan".to_string();
+    let mut name = "ev7-scan".to_string();
     let mut decode: Option<String> = None;
     let mut sd: Option<String> = None;
     let mut sd_diff: Option<(String, String)> = None;
