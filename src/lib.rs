@@ -358,9 +358,13 @@ pub const HALT_CODE_SYS_EVENT: u64 = 0x1002; // synthetic CMM environmental syst
 // the logout builder: 0x17ce0/0x17ce4 test p_misc<16>, the machine check in
 // progress flag, and branch to 0x19e4c, which saves state (bsr 0x1b5f0),
 // records reason-for-halt 6 (double error) and halts through 0x14cc0 with no
-// logout frame written. A machine check taken in PAL mode (0x17ce8) records
-// reason 7 at 0x19e5c, but that path goes on to fill in a frame header, so it
-// may still produce a frame; that frame's HALT_CODE has not been traced.
+// logout frame written. A machine check taken in PAL mode (0x17ce8) is
+// different: 0x19e5c stores reason-for-halt 7 in the impure area at
+// 0xc0(r21), builds a logout frame, copies that slot into the frame's
+// HALT_CODE (0x19f78/0x19f7c, the same +0x50 store the normal path uses), and
+// then halts through 0x14cc0 (0x1a240). So such a frame would carry
+// HALT_CODE 7, not 0x100x. Static reading only; no such frame has been seen
+// in this machine's log.
 //
 // 0x1002 frames are not stale RAM either (an earlier note here said so): they are
 // synthetic frames manufactured by the *CMM*, not by PALcode at all. CMM
