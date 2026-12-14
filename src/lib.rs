@@ -1159,10 +1159,11 @@ pub fn set_part_delta_time(
 /// command cli_getMicroUptime reaches it via a locally-originated request, but the
 /// master command table pmuscmdtbl (0x00292604, searched by lkup_cmd) registers
 /// only 0x0D01/0x0D02/0x0D04/0x0D05, not 0x0D06, so lkup_cmd returns -1 and the
-/// dispatcher (0x00125691) stamps result=0x0005. A firmware fix that adds the table
-/// entry is in mbm-decompiler/patches/0005-register-d06-uptime.patch (unflashed).
-/// This helper still issues the request; expect the 0x0005 error until that patch
-/// is flashed. See sm-protocol.md "GetMicroUptime (0x0D06)".
+/// dispatcher (0x00125691) stamps result=0x0005. mbm-decompiler has no patch for
+/// it: one that inserted a table entry hung the MBM at boot and was dropped, and
+/// a working one has to take over a row that is not needed. This helper still
+/// issues the request; expect the 0x0005 error. See sm-protocol.md
+/// "GetMicroUptime (0x0D06)".
 pub fn get_micro_uptime(sm: &SmSocket) -> Result<(u32, SmPacket), Box<dyn std::error::Error>> {
     let resp = sm.request(OPCODE_GET_MICRO_UPTIME, &[])?;
     if resp.result != 0 {

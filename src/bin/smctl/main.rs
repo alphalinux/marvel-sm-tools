@@ -40,6 +40,7 @@ Management:
   fwver [cab drw]                    0x0801 firmware version
   query cmmstate|cpuinfo|post|mbmcfg|pbmcfg|partdb [hex bytes...]
                                      0x0310/0311/050B/0321/0322/0323, response dumped raw
+                                     (post needs MBM patch 0006, which drops pbmcfg)
   fru <device> [offset] [len]        0x0A01 FRU/EEROM read from the CMM (len < 0x200)
   echo [len]                         0x0E07 liveness check; the CMM (--to 10.0.1.0) answers
   knob get <name>                    0x0E01 read an SMV (needs MBM patch 0007)
@@ -70,7 +71,7 @@ Environment:
   rtc delta <hp> <sp>                0x0D05 partition delta time
   rtc setdelta <hp> <sp> <days> <hh> <mm> <ss>     0x0D04 (changes state)
   rtc distribute                     0x0D03 redistribute the base time (changes state)
-  rtc uptime                         0x0D06 micro uptime
+  rtc uptime                         0x0D06 micro uptime (the MBM answers 0x0005)
 
 Partitions (all change state except hpmem and partnum):
   part reset|poweron|poweroff|halt|test|abort [--hp N] [--skip-diag]
@@ -92,7 +93,8 @@ Partitions (all change state except hpmem and partnum):
 EV7 and crash analysis:
   ev7 reset <cpu> on|off             0x0501 (changes state)
   ev7 pulse <cpu>                    0x0502 (changes state)
-  ev7 halt <cpu> on|off              0x0503 scan-mode halt (changes state)
+  ev7 halt <cpu> on|off              0x0503 scan-mode halt (needs MBM patch 0004)
+                                     (changes state)
   crashdump [--out DIR] [--raw-only] [--clear]
                                      0x0B05 drain stored logout frames; --clear
                                      empties the log (changes state)
@@ -101,6 +103,7 @@ EV7 and crash analysis:
           --addr ADDR --len LEN [--raw]            0x050E read EV7 memory or CSRs
   scandump [--cpu N] [--count N] [--tftp IP] [--name BASE]
                                      0x050A JTAG scan dump, sent out over TFTP
+                                     (needs MBM patch 0004)
   scandump --decode FILE [--cpu N] | --sd FILE | --sd-diff A B
          | --sd-decode FILE --map MAP.tsv          offline analysis
   sysevent --to IP [--module-type N] [--unit-id N] [--condition N]

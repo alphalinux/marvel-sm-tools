@@ -75,10 +75,10 @@ fn env_status(status: i16) -> &'static str {
 }
 
 /// Send a request and return the reply payload; a nonzero result is an error.
-/// `dst` addresses a single micro once `pmuscmdtbl` routes these opcodes with
-/// `pmus_forward` again (patch 0003 in mbm-decompiler). Until that is flashed
-/// the destination is ignored: `pmus_direct` overwrites it with the MBM's own
-/// address.
+/// The PMUS forwards 0x0901 and 0x0902 to `dst`, so it picks the MBM or the
+/// CMM. The other opcodes only the MBM serves; patch 0003 in mbm-decompiler
+/// routes them with `pmus_direct`, which ignores `dst` and sends them to the
+/// MBM.
 fn query(sm: &SmSocket, opcode: u16, dst: Option<u32>, payload: &[u8]) -> R<Vec<u8>> {
     let resp = sm.request_to(opcode, dst.unwrap_or(sm.dst_ip), payload)?;
     if resp.result != 0 {

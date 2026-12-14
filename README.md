@@ -8,6 +8,9 @@ either services them itself or forwards them to a CMM or an EV7 based on the
 destination IP in the SM header. Packet layouts come from reverse engineering
 the MBM and CMM firmware; replies whose layout is not known are dumped raw.
 
+Comments in the source cite `sm-protocol.md`, the protocol write-up. It will
+be published in a separate documentation repository.
+
 ## Contents
 
 - `src/lib.rs`, `src/mgmt.rs`: the `marvel_sm` library. Packet framing,
@@ -92,13 +95,33 @@ smctl scandump --sd-diff a.sd b.sd           # compare two scan dumps
 smctl scandump --sd-decode dump.sd --map map.tsv
 ```
 
+## MBM firmware patches
+
+The PMUS only accepts opcodes listed in its command table, and the stock MBM
+firmware leaves out several that the CMM implements. Patches that add them are
+in [mbm-decompiler](https://github.com/alphalinux/mbm-decompiler), under
+`patches/`:
+
+| Patch | Adds | Needed by |
+| ----- | ---- | --------- |
+| 0004 | 0x0503, 0x050A | `ev7 halt`, `scandump` |
+| 0006 | 0x050B, 0x090F | `query post`, `vrm` |
+| 0007 | 0x0E01 | `knob get` |
+
+Patch 0003 is not needed by `smctl`: it routes the MBM-only environment
+opcodes straight to the MBM, so a client that addresses them to the PMUS
+no longer sends the PMUS into a loop.
+
+Patch 0006 gives up 0x0322 (Get PBM Configuration), so `query pbmcfg` stops
+working on a system that has a PBM. No patch adds 0x0D06 yet, so
+`rtc uptime` gets status 0x0005.
+
 ## Caveats
 
 Much of this has been worked out from firmware disassembly rather than
-documentation, and not every command has been exercised on a live box. Some
-commands need patched MBM firmware (`knob` and `vrm`, as noted in
-`smctl help`). Commands marked "changes state" can reset or power off
-hardware, so read the help text before passing `--yes`.
+documentation, and not every command has been exercised on a live box.
+Commands marked "changes state" can reset or power off hardware, so read the
+help text before passing `--yes`.
 
 ## License
 
