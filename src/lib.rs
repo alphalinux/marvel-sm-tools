@@ -616,20 +616,27 @@ impl CnsArea {
 }
 
 // ---------------------------------------------------------------------------
-// EV7 SROM-mailbox read command (CMM "examine" primitive).
+// EV7 SROM-mailbox reads and writes.
 //
-// The CMM has no host-facing "read EV7 memory" SM opcode. Its console `examine`
-// (cmm_cli @ CMM 0x03faa6a5) reads EV7 memory/CSR space via smlan_ev7_read
-// (CMM 0x03fbd022), which builds this body and sends EV7 command 0x050e over the
-// per-CPU SROM mailbox (srom_send_cpu_direct @ CMM 0x03fb9199); the EV7's
-// SROM/PALcode services the read and returns the data. The CMM relays a
-// host-originated copy to the EV7 via smlan_ev7_dispatch (CMM 0x03fa8364) when
-// the packet's system-ID is not the CMM's own.
+// SM opcodes 0x0E05 (read) and 0x0E06 (write) are routed by the CMM's smlan_rx
+// (CMM 0x03fa77a2) according to the header destination. A destination that is
+// an EV7 IP (10.0.1.1 for CPU 0, 10.0.1.2 for CPU 1; see `ev7_ip`) goes to
+// smlan_ev7_dispatch (CMM 0x03fa8364) and then srom_send_cpu_direct
+// (CMM 0x03fb9199), which drops the request in the per-CPU SROM mailbox and
+// waits for the EV7 to service it. Any other destination reaches smlan_memread,
+// which reads the CMM's own memory. 0x050e is the internal mailbox command the
+// CMM sends to the CPU, not a host opcode: smlan_rx has no 0x050e case.
 //
-// IMPORTANT: this path requires a RESPONSIVE EV7 (the SROM mailbox is serviced
-// by the CPU). It cannot read memory from a fully halted/wedged CPU; for that,
-// only the port-driven scan dump (ScanDump below) works. Builder + constants are
-// provided as a verified foundation; no auto-send is wired here.
+// IMPORTANT: the EV7 services the mailbox only after a pulsed reset
+// (cli_dumpEv7 with scan_flag=0 from the MBM VxWorks shell). A CPU running the
+// SRM console or Linux, or one in SROM after a partition reset, never answers
+// and the reply is status 0x0004. A malformed request leaves the mailbox dead
+// until the next pulsed reset. For a wedged CPU, the port-driven scan dump
+// (ScanDump below) is the only option.
+//
+// The stock MBM pmuscmdtbl forwards neither opcode; mbm-decompiler patch 0005
+// adds both. Verified on hardware by reading, clearing and restoring bit 63 of
+// OCLA0_CTL.
 /// SM opcode 0x0503, "EV7 HALT ON/OFF", puts an EV7 in scan mode.
 /// Handler `smlan_handler_ev7_scan_mode` (CMM 0x03fb518e) -> `set_cpu_scan_enable`
 /// (CMM 0x03fb3e85): enable sets bit 0x8 of port 0x508 (cpu0)/0x50a (cpu1), the
@@ -648,21 +655,27 @@ pub fn ev7_scan_mode_payload(cpu: u8, enable: bool) -> Vec<u8> {
     p
 }
 
-pub const OPCODE_EV7_READ: u16 = 0x050e;
-pub const OPCODE_EV7_WRITE: u16 = 0x060e;
-pub const OPCODE_CMM_MEMREAD: u16 = 0x0e05; // reads the CMM's OWN address space only
+/// SM opcode 0x0E05: read EV7 space through the SROM mailbox when addressed to
+/// an EV7 IP, or the CMM's own memory when addressed to the CMM.
+pub const OPCODE_EV7_READ: u16 = 0x0e05;
+/// SM opcode 0x0E06: write EV7 space through the SROM mailbox (EV7 IP only).
+pub const OPCODE_EV7_WRITE: u16 = 0x0e06;
 
-pub const EV7_SPACE_CSR: u8 = 3; // CSR/register space
-pub const EV7_SPACE_IO: u8 = 4; // IO / config space
+/// Space numbers, as the CMM's own smlan_ev7_read callers use them.
+pub const EV7_SPACE_IPR: u8 = 3; // internal processor registers (I_CTL at 0x11)
+pub const EV7_SPACE_CSR: u8 = 4; // Cbox and OCLA CSRs (OCLA0_CTL at 0x26020)
 pub const EV7_SPACE_MEM: u8 = 5; // main memory
-pub const EV7_SPACE_RAMBUS: u8 = 6; // RAMbus / SPD
+pub const EV7_SPACE_RAMBUS: u8 = 6; // Rambus
 
 /// Per-request transfer cap the firmware enforces (elem_size * count <= 0x400).
 pub const EV7_READ_MAX_BYTES: usize = 0x400;
+/// Most elements the CMM returns in one reply.
+pub const EV7_READ_MAX_COUNT: usize = 63;
 
-/// Build the SM payload body for an EV7 SROM-mailbox read (command 0x050e).
-/// Layout (payload[0] == firmware body+0x10): access_type@0, addr_lo@4,
-/// addr_hi@8, elem_size@0xc, count@0x10. `space` is one of `EV7_SPACE_*`.
+/// Build the SM payload for an EV7 mailbox read (opcode 0x0E05).
+/// Layout (payload[0] == firmware body+0x10): space@0, addr_lo@4, addr_hi@8,
+/// elem_size@0xc, count@0x10. `space` is one of `EV7_SPACE_*`. The reply
+/// payload carries the data from offset 0.
 pub fn ev7_read_payload(space: u8, addr: u64, elem_size: u8, count: u32) -> Vec<u8> {
     let mut p = vec![0u8; 0x14];
     p[0] = space;
@@ -1578,6 +1591,20 @@ mod tests {
         assert_eq!(&p[8..12], &1u32.to_le_bytes());
         assert_eq!(p[0xc], 8);
         assert_eq!(&p[0x10..0x14], &0x40u32.to_le_bytes());
+    }
+
+    #[test]
+    fn ev7_mailbox_opcodes_and_spaces() {
+        // smlan_rx has 0x0E05/0x0E06 cases and no 0x050E case.
+        assert_eq!(OPCODE_EV7_READ, 0x0e05);
+        assert_eq!(OPCODE_EV7_WRITE, 0x0e06);
+        // Space numbers from the CMM's smlan_ev7_read callers.
+        assert_eq!(EV7_SPACE_IPR, 3);
+        assert_eq!(EV7_SPACE_CSR, 4);
+        // Both are forwarded, never serviced by the PMUS itself.
+        assert!(!pmus_handles_locally(OPCODE_EV7_READ));
+        assert!(!pmus_handles_locally(OPCODE_EV7_WRITE));
+        assert_eq!(ev7_ip(1), 0x0a00_0102);
     }
 
     #[test]

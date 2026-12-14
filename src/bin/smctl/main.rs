@@ -99,8 +99,11 @@ EV7 and crash analysis:
                                      0x0B05 drain stored logout frames; --clear
                                      empties the log (changes state)
   crashdump --replay FILE [--out DIR] [--raw-only]  decode a capture offline
-  memread [--space mem|csr|io|rambus] [--elem 1|2|4|8]
-          --addr ADDR --len LEN [--raw]            0x050E read EV7 memory or CSRs
+  memread [--cpu N] [--space ipr|csr|mem|rambus] [--elem 1|2|4|8]
+          --addr ADDR --len LEN [--raw]
+                                     0x0E05 read EV7 IPRs, CSRs or memory through
+                                     the SROM mailbox (needs MBM patch 0005; the
+                                     EV7 answers only after a pulsed reset)
   scandump [--cpu N] [--count N] [--tftp IP] [--name BASE]
                                      0x050A JTAG scan dump, sent out over TFTP
                                      (needs MBM patch 0004)
@@ -114,8 +117,8 @@ Options:
   --mbm IP      PMUS to send through (default 10.253.0.1)
   --to IP       SM header destination; PMUS forwards to it. Defaults: the CMM
                 (10.0.1.0) for cmmstate/cpuinfo/post/fru/vrm, the EV7
-                (10.0.1.<cpu+1>) for ev7 commands, CPU 0's EV7 (10.0.1.1) for
-                memread and scandump, the PMUS (10.253.0.1) for opcodes it
+                (10.0.1.<cpu+1>) for ev7 commands and memread, CPU 0's EV7
+                (10.0.1.1) for scandump, the PMUS (10.253.0.1) for opcodes it
                 services itself, otherwise the MBM node (10.0.0.1). sysevent
                 requires it; rtc, part, crashdump and env commands other than
                 voltages and temps refuse it. A forwarded opcode aimed at the

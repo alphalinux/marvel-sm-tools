@@ -70,6 +70,13 @@ smctl vcons attach             # connect to the partition console
 smctl crashdump --out logouts  # save and decode stored EV7 logout frames
 ```
 
+`memread` sends SM 0x0E05 to an EV7 IP (`--cpu N` picks 10.0.1.<N+1>), which
+the CMM hands to the CPU through its SROM mailbox. The CPU services the
+mailbox only after a pulsed reset, such as the one `cli_dumpEv7` with
+`scan_flag=0` does from the MBM VxWorks shell; a CPU running the console or an
+operating system always answers with status 0x0004. Do not pulse-reset a CPU
+on a running system just to read it.
+
 ### Options
 
 - `--mbm IP`: the PMUS to send through (default 10.253.0.1).
@@ -105,6 +112,7 @@ in [mbm-decompiler](https://github.com/alphalinux/mbm-decompiler), under
 | Patch | Adds | Needed by |
 | ----- | ---- | --------- |
 | 0004 | 0x0503, 0x050A | `ev7 halt`, `scandump` |
+| 0005 | 0x0E05, 0x0E06 | `memread` |
 | 0006 | 0x050B, 0x090F | `query post`, `vrm` |
 | 0007 | 0x0E01 | `knob get` |
 
