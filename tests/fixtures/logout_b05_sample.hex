@@ -1,5 +1,5 @@
 # Synthetic 0xB05 response payload: one EV7 logout frame at offset 0.
-# HALT_CODE=0x1001 (primary mchk), EXC_ADDR=0x123456789abc, 1 subpacket (processor).
+# HALT_CODE=0x1001 (severe machine check), EXC_ADDR=0x123456789abc, 1 subpacket (processor).
 0000: 60 00 00 00 00 00 00 80 00 00 00 00 00 00 00 00
 0010: 58 00 00 00 00 00 00 00 00 00 0e 00 01 00 00 00
 0020: 00 00 00 00 01 00 00 00 ef be ad de 00 00 00 00

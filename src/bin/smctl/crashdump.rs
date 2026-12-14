@@ -261,6 +261,7 @@ fn write_hex(w: &mut impl Write, b: &[u8]) -> Result<(), Box<dyn std::error::Err
 #[cfg(test)]
 mod tests {
     use super::load_payload;
+    use marvel_sm::{LogoutFrame, HALT_CODE_MCHK_SEVERE, LOGOUT_FRAME_TYPE_EV7};
 
     #[test]
     fn skips_comments_and_offset_labels() {
@@ -279,5 +280,27 @@ mod tests {
         // Non-textual input (has a 0x00) is used verbatim.
         let raw = [0x00u8, 0xff, 0x10, 0x80];
         assert_eq!(load_payload(&raw), raw.to_vec());
+    }
+
+    #[test]
+    fn decodes_sample_fixture() {
+        // The synthetic 0xB05 reply --replay would read from a hexdump file.
+        let payload = load_payload(include_bytes!("../../../tests/fixtures/logout_b05_sample.hex"));
+        assert_eq!(payload.len(), 0x60);
+        let f = LogoutFrame::parse(&payload).expect("frame should be located");
+        assert_eq!(f.frame_off, 0);
+        assert_eq!(f.frame_type, LOGOUT_FRAME_TYPE_EV7);
+        assert_eq!(f.version, 1);
+        assert_eq!(f.whami, 0xdead_beef);
+        assert_eq!(f.exc_addr, 0x1234_5678_9abc);
+        assert_eq!(f.halt_code, HALT_CODE_MCHK_SEVERE);
+        assert_eq!(f.halt_code_name(), "machine check (severe/non-retryable)");
+        assert!(f.subpkt_off_in_range);
+        assert_eq!(f.subpkt_count, 1);
+        assert_eq!(f.subpackets.len(), 1);
+        assert_eq!(f.subpackets[0].kind, 4);
+        assert_eq!(f.subpackets[0].length, 8);
+        assert_eq!(f.subpackets[0].revision, 1);
+        assert_eq!(f.subpackets[0].offset, 0x58);
     }
 }
