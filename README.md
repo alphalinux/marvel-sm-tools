@@ -8,8 +8,9 @@ either services them itself or forwards them to a CMM or an EV7 based on the
 destination IP in the SM header. Packet layouts come from reverse engineering
 the MBM and CMM firmware; replies whose layout is not known are dumped raw.
 
-Comments in the source cite `sm-protocol.md`, the protocol write-up. It will
-be published in a separate documentation repository.
+Comments in the source cite `sm-protocol.md` and other documents in the
+[marvel-docs](https://github.com/alphalinux/marvel-docs) repository, which
+holds the protocol write-up and the firmware reverse engineering notes.
 
 ## Contents
 
