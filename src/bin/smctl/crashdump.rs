@@ -6,9 +6,10 @@
 // 0xB05 returns only the environmental frames the CMM synthesizes in
 // env_gen_680 (HALT_CODE 0x1002). It never returns the real machine-check
 // logout frames (HALT_CODE 0x1000/0x1001). Those are in the MBM flash log and
-// are read on the MBM VxWorks shell (TCP port 322 on 10.0.0.1) with
-// err_find_next_logout and cli_plogout; VxWorks `call` arguments are
-// comma-separated. This tool does not talk to that shell.
+// are read on the MBM VxWorks shell (TCP port 322, at 10.253.0.1 from the
+// management LAN or 10.0.0.1 from the MBM's subnet) with err_find_next_logout
+// and cli_plogout, called by name with comma-separated arguments. This tool
+// does not talk to that shell.
 //
 // On-demand, single-shot: connect -> enumerate every stored frame -> for each,
 // write frame_NNN.bin (raw) and append a decoded report -> exit. Pass --clear to

@@ -312,9 +312,9 @@ pub fn get_topology(mbm_ip: &str) -> Result<Vec<TopologyNode>, Box<dyn std::erro
 // returned is the synthetic environmental frame that CMM env_gen_680 builds
 // (HALT_CODE 0x1002, see HALT_CODE_SYS_EVENT). The real machine-check logout
 // frames (HALT_CODE 0x1000/0x1001, with EXC_ADDR) are kept in the MBM flash log
-// and are read on the MBM VxWorks shell (TCP port 322 on the MBM at 10.0.0.1)
-// with err_find_next_logout and cli_plogout. Arguments to VxWorks `call` are
-// comma-separated, not space-separated.
+// and are read on the MBM VxWorks shell (TCP port 322, at 10.253.0.1 from the
+// management LAN or 10.0.0.1 from the MBM's subnet) with err_find_next_logout
+// and cli_plogout, called by name with comma-separated arguments.
 //
 // Wire flow (MBM-side, from decompilation):
 //   0xB05 -> pmus_cdl (0x00128580) -> pmus_find_next_logout (0x00128620)
