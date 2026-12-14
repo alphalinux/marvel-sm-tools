@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// smctl crashdump: drain stored EV7 machine-check logout frames from an MBM over the
-// SM protocol (UDP:711, opcode 0xB05) and write a raw + decoded archive.
+// smctl crashdump: drain the logout frames the PMUS holds over the SM protocol
+// (UDP:711, opcode 0xB05) and write a raw + decoded archive.
+//
+// 0xB05 returns only the environmental frames the CMM synthesizes in
+// env_gen_680 (HALT_CODE 0x1002). It never returns the real machine-check
+// logout frames (HALT_CODE 0x1000/0x1001). Those are in the MBM flash log and
+// are read on the MBM VxWorks shell (TCP port 322 on 10.0.0.1) with
+// err_find_next_logout and cli_plogout; VxWorks `call` arguments are
+// comma-separated. This tool does not talk to that shell.
 //
 // On-demand, single-shot: connect -> enumerate every stored frame -> for each,
 // write frame_NNN.bin (raw) and append a decoded report -> exit. Pass --clear to
@@ -22,6 +29,12 @@ use marvel_sm::{LogoutCursor, LogoutFrame, LogoutResult, clear_cdl, fmt_ip, get_
 use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
+
+/// Printed whenever crashdump talks to the MBM, so nobody mistakes an empty or
+/// 0x1002-only result for "no machine checks".
+const BLIND_NOTE: &str = "0x0B05 returns only CMM environmental frames (HALT_CODE 0x1002); \
+real machine-check frames are read with err_find_next_logout + cli_plogout on the MBM \
+VxWorks shell (port 322)";
 
 pub fn run(g: &Global, args: &[String]) -> R<()> {
     let mut out_dir = PathBuf::from("crashdump");
@@ -45,6 +58,8 @@ pub fn run(g: &Global, args: &[String]) -> R<()> {
             "-h" | "--help" => {
                 eprintln!("usage: smctl crashdump [--out DIR] [--raw-only] [--clear]");
                 eprintln!("       smctl crashdump --replay FILE [--out DIR] [--raw-only]");
+                eprintln!();
+                eprintln!("{BLIND_NOTE}");
                 return Ok(());
             }
             other => return Err(format!("unknown argument: {other}").into()),
@@ -61,6 +76,7 @@ pub fn run(g: &Global, args: &[String]) -> R<()> {
 
     let sm = g.connect(5)?;
     eprintln!("src: {}  mbm: {}", fmt_ip(sm.src_ip), fmt_ip(sm.dst_ip));
+    eprintln!("note: {BLIND_NOTE}");
 
     fs::create_dir_all(&out_dir)?;
     let report_path = out_dir.join("logout-report.txt");

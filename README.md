@@ -67,8 +67,15 @@ smctl env temps                # temperature sensors
 smctl env voltages --to 10.0.1.0   # the CMM's voltage rails
 smctl errlog dump              # every entry in the flash error log
 smctl vcons attach             # connect to the partition console
-smctl crashdump --out logouts  # save and decode stored EV7 logout frames
+smctl crashdump --out logouts  # save and decode the PMUS logout frames
 ```
+
+`crashdump` (SM 0x0B05) only ever returns the environmental frames that the
+CMM synthesizes (HALT_CODE 0x1002). It cannot see the real machine-check
+logout frames (HALT_CODE 0x1000 or 0x1001). Those live in the MBM flash log
+and are read on the MBM VxWorks shell, TCP port 322 on the MBM at 10.0.0.1,
+with `err_find_next_logout` and `cli_plogout`. Arguments to the shell's `call`
+are comma-separated, not space-separated.
 
 `memread` sends SM 0x0E05 to an EV7 IP (`--cpu N` picks 10.0.1.<N+1>), which
 the CMM hands to the CPU through its SROM mailbox. The CPU services the

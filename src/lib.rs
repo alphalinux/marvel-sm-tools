@@ -31,7 +31,9 @@ pub const OPCODE_GET_VRM_STATUS: u16 = 0x090f;
 
 // Correctable/machine-check device-log (CDL) retrieval.
 // 0xB05 -> pmus_cdl -> pmus_find_next_logout (MBM 0x00128620): cursor-based
-// enumeration of stored EV7 logout frames. 0xB06 -> pmus_clear_cdl drains them.
+// enumeration of the frames the PMUS holds. 0xB06 -> pmus_clear_cdl drains them.
+// In practice this returns only the CMM-synthesized environmental frames
+// (HALT_CODE 0x1002), never the real machine-check logout frames; see below.
 pub const OPCODE_GET_NEXT_LOGOUT: u16 = 0x0b05;
 pub const OPCODE_CLEAR_CDL: u16 = 0x0b06;
 
@@ -306,6 +308,14 @@ pub fn get_topology(mbm_ip: &str) -> Result<Vec<TopologyNode>, Box<dyn std::erro
 // ---------------------------------------------------------------------------
 // EV7 machine-check logout-frame retrieval (opcode 0xB05).
 //
+// LIMITATION: 0xB05 is blind to real machine checks. Every frame it has ever
+// returned is the synthetic environmental frame that CMM env_gen_680 builds
+// (HALT_CODE 0x1002, see HALT_CODE_SYS_EVENT). The real machine-check logout
+// frames (HALT_CODE 0x1000/0x1001, with EXC_ADDR) are kept in the MBM flash log
+// and are read on the MBM VxWorks shell (TCP port 322 on the MBM at 10.0.0.1)
+// with err_find_next_logout and cli_plogout. Arguments to VxWorks `call` are
+// comma-separated, not space-separated.
+//
 // Wire flow (MBM-side, from decompilation):
 //   0xB05 -> pmus_cdl (0x00128580) -> pmus_find_next_logout (0x00128620)
 //   -> pmus_forward(pkt, 0x1c, ..) fetches one stored frame from the holding
@@ -346,9 +356,9 @@ pub const HALT_CODE_SYS_EVENT: u64 = 0x1002; // synthetic CMM environmental syst
 // 0x1002 frames are not stale RAM either (an earlier note here said so): they are
 // synthetic frames manufactured by the *CMM*, not by PALcode at all. CMM
 // `env_gen_680` (0x03fad955, reached from `env_poll` / `env_check_voltages`)
-// builds an EV7-format frame for every environmental system event -- the same
+// builds an EV7-format frame for every environmental system event (the same
 // events that print "*System Event (Vector 0x680) reported on CPU n" on the
-// console -- and hardcodes 0x1002 in the HALT_CODE slot:
+// console) and hardcodes 0x1002 in the HALT_CODE slot:
 //
 //     0x03fadc1e:  c7 45 d8 02 10 00 00   mov dword [ebp-0x28], 0x1002
 //

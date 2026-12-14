@@ -96,8 +96,12 @@ EV7 and crash analysis:
   ev7 halt <cpu> on|off              0x0503 scan-mode halt (needs MBM patch 0004)
                                      (changes state)
   crashdump [--out DIR] [--raw-only] [--clear]
-                                     0x0B05 drain stored logout frames; --clear
-                                     empties the log (changes state)
+                                     0x0B05 drain the PMUS logout frames; --clear
+                                     empties the log (changes state). Returns only
+                                     CMM environmental frames (HALT_CODE 0x1002),
+                                     never real machine-check frames: read those
+                                     with err_find_next_logout + cli_plogout on
+                                     the MBM VxWorks shell (port 322)
   crashdump --replay FILE [--out DIR] [--raw-only]  decode a capture offline
   memread [--cpu N] [--space ipr|csr|mem|rambus] [--elem 1|2|4|8]
           --addr ADDR --len LEN [--raw]
